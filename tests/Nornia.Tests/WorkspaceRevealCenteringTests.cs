@@ -58,6 +58,41 @@ public sealed class WorkspaceRevealCenteringTests
         });
     }
 
+    [Fact]
+    public void IsRowFullyVisible_OnlyTrueInsideTheViewport()
+    {
+        WpfStaContext.Run(() =>
+        {
+            const int totalRows = 200;
+            var list = new ListBox { Width = 240, Height = 160 };
+            for (var i = 1; i <= totalRows; i++)
+            {
+                list.Items.Add($"row-{i}");
+            }
+            ScrollViewer.SetCanContentScroll(list, true);
+            VirtualizingPanel.SetIsVirtualizing(list, true);
+            VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
+            VirtualizingPanel.SetScrollUnit(list, ScrollUnit.Pixel);
+
+            var host = new Window { Content = list, Width = 260, Height = 200, ShowInTaskbar = false };
+            host.Show();
+            try
+            {
+                host.UpdateLayout();
+                Assert.True(WorkspaceView.IsRowFullyVisible(list, "row-1"));
+                Assert.False(WorkspaceView.IsRowFullyVisible(list, $"row-{totalRows}"));
+
+                list.ScrollIntoView($"row-{totalRows}");
+                list.UpdateLayout();
+                Assert.True(WorkspaceView.IsRowFullyVisible(list, $"row-{totalRows}"));
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
     private static ScrollViewer FindFirstScrollViewer(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)

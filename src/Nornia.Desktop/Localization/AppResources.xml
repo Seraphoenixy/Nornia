@@ -60,6 +60,9 @@
   <data name="Search_CollapseAll" xml:space="preserve"><value>折叠全部</value></data>
   <data name="Search_Clear" xml:space="preserve"><value>清空搜索</value></data>
   <data name="Search_Truncated" xml:space="preserve"><value>结果已截断</value></data>
+  <data name="Search_IgnoreHint" xml:space="preserve"><value>已按 .gitignore 过滤文件</value></data>
+  <data name="Search_IncludeIgnoredFiles" xml:space="preserve"><value>包括忽略文件</value></data>
+  <data name="Search_IgnoreHintToolTip" xml:space="preserve"><value>搜索遵循 .gitignore：被忽略的目录整体跳过，其中的命中不会出现在结果中。点击“包括忽略文件”可将其纳入搜索。</value></data>
   <data name="Nav_Git" xml:space="preserve"><value>源代码管理</value></data>
   <data name="Nav_Projects" xml:space="preserve"><value>项目管理</value></data>
   <data name="Nav_Settings" xml:space="preserve"><value>设置</value></data>

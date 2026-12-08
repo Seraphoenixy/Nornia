@@ -83,6 +83,8 @@
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
       <Setter Property="VerticalAlignment" Value="Center" />
+      <!-- 路径提示落在行右侧,不覆盖下一行及其行内操作按钮。 -->
+      <Setter Property="ToolTipService.Placement" Value="Right" />
       <!-- 定宽 MaxWidth 已废除:名称长度由行内 star 列按可显示范围分配(侧栏越宽显示越长) -->
     </Style>
     <Style x:Key="ScmDirectoryTextStyle" TargetType="TextBlock">
@@ -90,6 +92,7 @@
       <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
       <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="ToolTipService.Placement" Value="Right" />
       <Setter Property="Margin" Value="8,0,0,0" />
     </Style>
 
@@ -906,7 +909,7 @@
                      MinHeight="{DynamicResource SizeRowMd}" MaxHeight="104"
                      VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
                      TextWrapping="Wrap" Padding="6,5,30,5"
-                     ToolTip="输入提交消息（回车换行，Ctrl+Enter 提交）">
+                     AutomationProperties.Name="提交消息（回车换行，Ctrl+Enter 提交）">
               <TextBox.InputBindings>
                 <KeyBinding Modifiers="Control" Key="Enter" Command="{Binding CommitCommand}" />
               </TextBox.InputBindings>
@@ -1052,6 +1055,8 @@
                 <!-- 树状布局 -->
                 <ListBox Grid.Row="0" Tag="staged" ItemsSource="{Binding StagedTreeRows}" SelectedItem="{Binding SelectedStagedTreeRow}"
                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
+                         PreviewMouseLeftButtonDown="TreeChangeList_PreviewMouseLeftButtonDown"
+                         PreviewMouseLeftButtonUp="TreeChangeList_PreviewMouseLeftButtonUp"
                          PreviewMouseMove="ChangeList_PreviewMouseMove"
                          MouseEnter="TreeList_MouseEnter" MouseLeave="TreeList_MouseLeave"
                          SelectionMode="Extended" KeyboardNavigation.TabNavigation="None" Padding="0,2,0,2"
@@ -1155,6 +1160,8 @@
                 <!-- 树状布局 -->
                 <ListBox Grid.Row="0" Tag="unstaged" ItemsSource="{Binding UnstagedTreeRows}" SelectedItem="{Binding SelectedUnstagedTreeRow}"
                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
+                         PreviewMouseLeftButtonDown="TreeChangeList_PreviewMouseLeftButtonDown"
+                         PreviewMouseLeftButtonUp="TreeChangeList_PreviewMouseLeftButtonUp"
                          PreviewMouseMove="ChangeList_PreviewMouseMove"
                          MouseEnter="TreeList_MouseEnter" MouseLeave="TreeList_MouseLeave"
                          SelectionMode="Extended" KeyboardNavigation.TabNavigation="None" Padding="0,2,0,2"
@@ -1212,6 +1219,7 @@
               <ListBox ItemsSource="{Binding Stashes}"
                        MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
                        KeyboardNavigation.TabNavigation="None" Padding="0,2,0,2"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                        ScrollViewer.VerticalScrollBarVisibility="Auto"
                        ScrollViewer.CanContentScroll="True"
                        VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -1220,12 +1228,16 @@
                   <DataTemplate>
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                      <StackPanel Orientation="Horizontal" MinWidth="0" VerticalAlignment="Center">
+                      <!-- 图标与消息分行内网格而非水平 StackPanel:星号列才能约束消息宽度,
+                           长贮藏消息以省略号截断,右侧应用/丢弃按钮保持在可视区内。 -->
+                      <Grid MinWidth="0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <TextBlock Text="{StaticResource CodiconGitBranch}" FontFamily="{StaticResource IconFontFamily}" FontSize="{DynamicResource IconInline}"
                                    Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <TextBlock Text="{Binding Message}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="1" Text="{Binding Message}" FontWeight="SemiBold" MinWidth="0"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                    ToolTip="{Binding Message}" />
-                      </StackPanel>
+                      </Grid>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <StackPanel.Style>
                           <Style TargetType="StackPanel">
@@ -1261,6 +1273,7 @@
                 <ListBox ItemsSource="{Binding FileHistoryCommits}"
                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
                          KeyboardNavigation.TabNavigation="None" Padding="0,2,0,2"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          ScrollViewer.CanContentScroll="True"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"

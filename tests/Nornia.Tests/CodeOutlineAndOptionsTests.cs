@@ -1,3 +1,4 @@
+using Nornia.Core.Models;
 using Nornia.Desktop.Code;
 using Nornia.Desktop.Configuration;
 using Nornia.Desktop.Services;
@@ -86,6 +87,18 @@ public sealed class FilePreviewOutlineTests : IDisposable
 
         Assert.Contains(3, jumps);
     }
+
+    [Fact]
+    public async Task CaretColumn_SelectsTheSameLineSymbolUnderTheCaret()
+    {
+        var tab = await OpenAsync("Enums.cs", "public enum E { Alpha, Beta }");
+
+        tab.UpdateCaretLine(1, 20); // Alpha
+        Assert.Equal(["E", "Alpha"], tab.ActiveSymbolPath.Select(node => node.Name).ToArray());
+
+        tab.UpdateCaretLine(1, 25); // Beta
+        Assert.Equal(["E", "Beta"], tab.ActiveSymbolPath.Select(node => node.Name).ToArray());
+    }
 }
 
 /// <summary>Reading preferences: persisted options seed new previews and toggles save back.</summary>
@@ -124,6 +137,42 @@ public sealed class ReadingOptionsPersistenceTests : IDisposable
                 settings,
                 new FakeProjectWorkspaceService(),
                 new FakeApplicationStateStore());
+
+    private (EditorAreaViewModel Editor, FakeSettingsService Settings, FakeGitService Git)
+        CreateEditorWithWorkspace()
+    {
+        var settings = new FakeSettingsService();
+        var git = new FakeGitService
+        {
+            DiffResult = new GitFileDiff("A.cs", null, false, false, false,
+            [
+                new GitDiffHunk(1, 1, 1, 1, "@@ -1,1 +1,1 @@",
+                [
+                    new GitDiffLine(GitDiffLineKind.Context, 1, 1, "keep"),
+                ]),
+            ]),
+        };
+        var workspace = new FakeProjectWorkspaceService
+        {
+            Current = new ProjectWorkspaceContext(
+                new ProjectAsset(Guid.NewGuid(), "Test", _tempDir, ProjectPathStatus.Available, 0,
+                    null, null, EnvironmentHealthStatus.Unknown),
+                _tempDir, _tempDir),
+        };
+        var editor = new EditorAreaViewModel(
+            git,
+            new FakeUiLogService(),
+            new FakeClipboardService(),
+            CodeFileTypeRegistry.Instance,
+            TextDocumentDecoder.Instance,
+            CodeOutlineParser.Instance,
+            TextSearchService.Instance,
+            projectLauncher: null,
+            settings,
+            workspace,
+            new FakeApplicationStateStore());
+        return (editor, settings, git);
+    }
 
     private static async Task ApplyReadingOptionsAsync(FakeSettingsService settings,
         bool wordWrap, double fontSize, bool showMinimap)
@@ -196,6 +245,88 @@ public sealed class ReadingOptionsPersistenceTests : IDisposable
         Assert.True(saved.Effective(BuiltInSettingsCatalog.EditorWordWrap) != "off");
         Assert.True(saved.Effective(BuiltInSettingsCatalog.MinimapEnabled));
         Assert.Equal(19d, saved.Effective(BuiltInSettingsCatalog.EditorFontSize));
+    }
+
+    [Fact]
+    public async Task ZoomingOnePreviewTab_AppliesToPreviewsOfOtherLanguages()
+    {
+        var (editor, settings, _) = CreateEditorWithWorkspace();
+        var csPath = Path.Combine(_tempDir, "Zoom.cs");
+        var jsonPath = Path.Combine(_tempDir, "Zoom.json");
+        await File.WriteAllTextAsync(csPath, "class A { }");
+        await File.WriteAllTextAsync(jsonPath, "{\"a\":1}");
+        await editor.OpenFileAsync(csPath, permanent: true);
+        await editor.OpenFileAsync(jsonPath, permanent: true);
+
+        var tabs = editor.OpenTabs.OfType<FilePreviewTab>().ToArray();
+        var cs = tabs.Single(tab => tab.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase));
+        var json = tabs.Single(tab => tab.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+
+        // 连续两档:Ctrl+滚轮的两次变更都要落到所有标签,不能被上一档的设置回环覆盖。
+        cs.FontSize = 16;
+        cs.FontSize = 18;
+        Assert.Equal(18, json.FontSize);
+
+        await editor.FlushAsync();
+        var saved = await settings.GetSnapshotAsync(new SettingsContext { WorkspacePath = _tempDir });
+        Assert.Equal(18d, saved.Effective(BuiltInSettingsCatalog.EditorFontSize));
+
+        // 新打开的第三种语言标签从已持久化的全局字号起步,而不是该语言会话的旧快照。
+        var xmlPath = Path.Combine(_tempDir, "Zoom.xml");
+        await File.WriteAllTextAsync(xmlPath, "<a />");
+        await editor.OpenFileAsync(xmlPath, permanent: true);
+        var xml = editor.OpenTabs.OfType<FilePreviewTab>()
+            .Single(tab => tab.Path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(18, xml.FontSize);
+    }
+
+    [Fact]
+    public async Task TogglingReadingOption_AppliesToOtherTabsOfSameLanguage()
+    {
+        var (editor, _, _) = CreateEditorWithWorkspace();
+        var firstPath = Path.Combine(_tempDir, "First.cs");
+        var secondPath = Path.Combine(_tempDir, "Second.cs");
+        await File.WriteAllTextAsync(firstPath, "class First { }");
+        await File.WriteAllTextAsync(secondPath, "class Second { }");
+        await editor.OpenFileAsync(firstPath, permanent: true);
+        await editor.OpenFileAsync(secondPath, permanent: true);
+        var tabs = editor.OpenTabs.OfType<FilePreviewTab>().ToArray();
+        var first = tabs.Single(tab => tab.Path.EndsWith("First.cs", StringComparison.OrdinalIgnoreCase));
+        var second = tabs.Single(tab => tab.Path.EndsWith("Second.cs", StringComparison.OrdinalIgnoreCase));
+        Assert.False(second.WordWrap);
+
+        first.ToggleWordWrapCommand.Execute(null);
+        await editor.FlushAsync();
+
+        var deadline = Environment.TickCount64 + 10_000;
+        while (!second.WordWrap)
+        {
+            Assert.True(Environment.TickCount64 < deadline, "同语言标签没有收到折行设置更新。");
+            await Task.Delay(10);
+        }
+    }
+
+    [Fact]
+    public async Task ZoomingPreviewOrDiff_KeepsOneSharedFontSize()
+    {
+        var (editor, settings, _) = CreateEditorWithWorkspace();
+        var csPath = Path.Combine(_tempDir, "A.cs");
+        await File.WriteAllTextAsync(csPath, "class A { }");
+        await editor.OpenFileAsync(csPath, permanent: true);
+        await editor.OpenDiffAsync(new GitDiffRequest(_tempDir, "A.cs", IsStaged: false, IsUntracked: false));
+
+        var preview = editor.OpenTabs.OfType<FilePreviewTab>().Single();
+        var diff = editor.OpenTabs.OfType<DiffTab>().Single();
+
+        preview.FontSize = 17;
+        Assert.Equal(17, diff.EditorFontSize);
+
+        diff.EditorFontSize = 21;
+        Assert.Equal(21, preview.FontSize);
+
+        await editor.FlushAsync();
+        var saved = await settings.GetSnapshotAsync(new SettingsContext { WorkspacePath = _tempDir });
+        Assert.Equal(21d, saved.Effective(BuiltInSettingsCatalog.EditorFontSize));
     }
 
     [Fact]

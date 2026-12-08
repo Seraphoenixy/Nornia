@@ -3,6 +3,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Nornia.Core.Models;
 using Nornia.Desktop.Code;
+using Nornia.Desktop.Configuration;
 using Nornia.Desktop.Services;
 using Nornia.Desktop.ViewModels;
 using Nornia.Project.Models;
@@ -360,7 +361,7 @@ public sealed class SearchPerformanceTests : IDisposable
         await WriteFileAsync(Path.Combine(dir, "c.txt"), "no match here\n");
         await WriteFileAsync(Path.Combine(dir, "d.txt"), "alphax one\nalphax two\n");
 
-        var (vm, counting, _) = CreateSearchViewModel(dir);
+        var (vm, counting, _, _) = CreateSearchViewModel(dir);
 
         // Search 1: "alpha" → a.txt (2 matches), b.txt (1), d.txt (2).
         vm.SearchText = "alpha";
@@ -395,6 +396,132 @@ public sealed class SearchPerformanceTests : IDisposable
         Assert.NotSame(fileB, fileB3);
     }
 
+    [Fact]
+    public async Task IgnoreFilterHint_ExplainsMissingIgnoredFiles_AndIncludesThemOnClick()
+    {
+        var dir = Path.Combine(_root, "ignore-hint");
+        await WriteFileAsync(Path.Combine(dir, ".gitignore"), "data/\n");
+        await WriteFileAsync(Path.Combine(dir, "keep.txt"), "needle\n");
+        await WriteFileAsync(Path.Combine(dir, "data", "ignored.txt"), "needle\n");
+
+        var (vm, counting, _, _) = CreateSearchViewModel(dir);
+        vm.SearchText = "needle";
+        await WaitUntilAsync(() => counting.SearchCount == 1 && !vm.IsSearching);
+
+        // The default search respects .gitignore, so the ignored directory contributes nothing;
+        // the result area must say so instead of silently reporting a smaller match count.
+        Assert.True(vm.ShowsIgnoreHint);
+        Assert.Single(vm.Rows, r => r.IsFile && r.Name == "keep.txt");
+        Assert.DoesNotContain(vm.Rows, r => r.IsFile && r.Name == "ignored.txt");
+
+        vm.IncludeIgnoredFilesCommand.Execute(null);
+        await WaitUntilAsync(() => counting.SearchCount == 2 && !vm.IsSearching);
+
+        Assert.False(vm.UseIgnoreFiles);
+        Assert.False(vm.ShowsIgnoreHint);
+        Assert.Contains(vm.Rows, r => r.IsFile && r.Name == "ignored.txt");
+    }
+
+    [Fact]
+    public async Task SearchIgnorePreference_IsRestoredAndPersisted()
+    {
+        var dir = Path.Combine(_root, "ignore-pref");
+        Directory.CreateDirectory(dir);
+        var statePath = Path.Combine(_root, "ignore-pref-state.json");
+        using var store = new ApplicationStateStore(statePath, 0);
+        await store.CommitAsync(new([
+            new(ApplicationStateField.WorkspaceSearchUseIgnoreFiles, false, dir),
+        ]));
+
+        var (vm, _, _, _) = CreateSearchViewModel(dir, store);
+        await vm.ActivateAsync();
+        Assert.False(vm.UseIgnoreFiles);
+
+        vm.UseIgnoreFiles = true;
+        var deadline = Environment.TickCount64 + 5_000;
+        while (!HasWorkspacePreference(await store.LoadAsync(), useIgnoreFiles: true))
+        {
+            Assert.True(Environment.TickCount64 < deadline, "the ignore-file preference must be persisted");
+            await Task.Delay(10);
+        }
+
+        static bool HasWorkspacePreference(ApplicationState state, bool useIgnoreFiles) =>
+            state.Workspaces?.Values.Any(workspace => workspace.SearchUseIgnoreFiles == useIgnoreFiles) == true;
+    }
+
+    [Fact]
+    public async Task OpenMatch_RequestsSelectionOfTheMatchedRange()
+    {
+        var dir = Path.Combine(_root, "open-match");
+        var path = Path.Combine(dir, "jobs.txt");
+        await WriteFileAsync(path, "alpha\nhello 国科 world\nomega\n");
+
+        var (vm, counting, _, editor) = CreateSearchViewModel(dir);
+        vm.SearchText = "国科";
+        await WaitUntilAsync(() => counting.SearchCount == 1 && !vm.IsSearching);
+        var match = Assert.Single(vm.Rows, row => row.IsMatch);
+
+        // 先在编辑器中打开该文件:跳转命令随后命中已存在的标签,选区请求可在调用前挂上监听。
+        await editor.OpenFileAsync(path);
+        var tab = Assert.IsType<FilePreviewTab>(editor.SelectedTab);
+        (int Line, int Column, int Length)? requested = null;
+        tab.SelectRangeRequested += (_, range) => requested = range;
+
+        vm.OpenMatchCommand.Execute(match);
+        await WaitUntilAsync(() => requested is not null);
+
+        Assert.Equal((2, 7, 2), requested);
+    }
+
+    [Fact]
+    public async Task SearchIgnorePreference_ResetsToDefault_ForWorkspaceWithoutSavedPreference()
+    {
+        var dirA = Path.Combine(_root, "ignore-pref-a");
+        var dirB = Path.Combine(_root, "ignore-pref-b");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        var statePath = Path.Combine(_root, "ignore-pref-switch.json");
+        using var store = new ApplicationStateStore(statePath, 0);
+        await store.CommitAsync(new([
+            new(ApplicationStateField.WorkspaceSearchUseIgnoreFiles, false, dirA),
+        ]));
+
+        var (vm, _, workspace, _) = CreateSearchViewModel(dirA, store);
+        await vm.ActivateAsync();
+        Assert.False(vm.UseIgnoreFiles);
+
+        var assetB = new ProjectAsset(Guid.NewGuid(), "B", dirB, ProjectPathStatus.Available,
+            0, null, null, EnvironmentHealthStatus.Unknown);
+        workspace.Current = new ProjectWorkspaceContext(assetB, dirB, null);
+        await workspace.ActivateAsync(dirB);
+
+        // 关闭过滤只属于保存过该偏好的工作区;切换到其他工作区必须回到默认(遵循忽略规则)。
+        Assert.True(vm.UseIgnoreFiles);
+    }
+
+    [Fact]
+    public async Task IgnoreFilterHint_IsHiddenWithoutQueryOrWhileSearching()
+    {
+        var dir = Path.Combine(_root, "ignore-hint-state");
+        await WriteFileAsync(Path.Combine(dir, "a.txt"), "needle\n");
+        var (vm, counting, _, _) = CreateSearchViewModel(dir);
+
+        Assert.False(vm.ShowsIgnoreHint); // 无查询
+
+        vm.SearchText = "needle";
+        await WaitUntilAsync(() => counting.SearchCount == 1 && !vm.IsSearching);
+        Assert.True(vm.ShowsIgnoreHint);
+
+        vm.IsSearching = true;
+        Assert.False(vm.ShowsIgnoreHint); // 搜索期间
+
+        vm.IsSearching = false;
+        Assert.True(vm.ShowsIgnoreHint);
+
+        vm.UseIgnoreFiles = false;
+        Assert.False(vm.ShowsIgnoreHint); // 已改为包含忽略文件
+    }
+
     // ─────────────────────────── S7: probe-scaled debounce ───────────────────────────
 
     [Fact]
@@ -405,7 +532,7 @@ public sealed class SearchPerformanceTests : IDisposable
         // the probe extends the NEXT regex keystroke's debounce to 3× the 300ms base.
         await WriteFileAsync(Path.Combine(dir, "one.txt"), string.Join("\n", Enumerable.Repeat("ax", 30)) + "\n");
 
-        var (vm, counting, _) = CreateSearchViewModel(dir);
+        var (vm, counting, _, _) = CreateSearchViewModel(dir);
         vm.SearchUseRegex = true;
         vm.SearchText = "a";
         await WaitUntilAsync(() => counting.SearchCount == 1 && !vm.IsSearching);
@@ -458,7 +585,7 @@ public sealed class SearchPerformanceTests : IDisposable
             await WriteFileAsync(Path.Combine(dir, $"d{i % 5}", $"e{i % 3}", $"f{i}.txt"), "needle\n");
         }
 
-        var (vm, counting, _) = CreateSearchViewModel(dir);
+        var (vm, counting, _, _) = CreateSearchViewModel(dir);
         vm.SearchText = "needle";
         await WaitUntilAsync(() => counting.SearchCount == 1 && !vm.IsSearching);
 
@@ -561,7 +688,7 @@ public sealed class SearchPerformanceTests : IDisposable
             await WriteFileAsync(Path.Combine(dir, $"d{i % 10}", $"f{i}.txt"), "needle\n");
         }
 
-        var (vm, counting, _) = CreateSearchViewModel(dir);
+        var (vm, counting, _, _) = CreateSearchViewModel(dir);
         vm.SearchText = "needle";
         await WaitUntilAsync(() => counting.SearchCount == 1 && !vm.IsSearching);
 
@@ -600,8 +727,9 @@ public sealed class SearchPerformanceTests : IDisposable
         }
     }
 
-    private static (SearchViewModel Vm, CountingSearchService Counting, FakeProjectWorkspaceService Workspace)
-        CreateSearchViewModel(string projectPath)
+    private static (SearchViewModel Vm, CountingSearchService Counting, FakeProjectWorkspaceService Workspace,
+        EditorAreaViewModel Editor)
+        CreateSearchViewModel(string projectPath, IApplicationStateStore? stateStore = null)
     {
         var asset = new ProjectAsset(Guid.NewGuid(), "Test", projectPath, ProjectPathStatus.Available,
             0, null, null, EnvironmentHealthStatus.Unknown);
@@ -611,8 +739,8 @@ public sealed class SearchPerformanceTests : IDisposable
         };
         var editor = new EditorAreaViewModel(new FakeGitService(), new FakeUiLogService());
         var counting = new CountingSearchService(new WorkspaceSearchService(new FakeSettingsService()));
-        var vm = new SearchViewModel(counting, workspace, editor, new FakeUiLogService(), new FakeUiDispatcher(), null);
-        return (vm, counting, workspace);
+        var vm = new SearchViewModel(counting, workspace, editor, new FakeUiLogService(), new FakeUiDispatcher(), stateStore);
+        return (vm, counting, workspace, editor);
     }
 
     private static async Task<IReadOnlyList<WorkspaceSearchFileResult>> CollectAsync(

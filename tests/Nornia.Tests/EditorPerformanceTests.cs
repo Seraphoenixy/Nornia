@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using ICSharpCode.AvalonEdit.Document;
 using Nornia.Desktop.Code;
 using Nornia.Desktop.Views;
 
@@ -265,52 +264,47 @@ public sealed class EditorPerformanceTests
     // ===== E9/E4: SetDocument 等值短路 + 文档实例连续 =====
 
     [Fact]
-    public void Document_SetDocument_KeepsTextDocumentInstanceAcrossReplacements()
+    public void Document_SetDocument_UpdatesViewportBufferAndLineCount()
     {
-        TextDocument? initial = null;
-        TextDocument? afterFirst = null;
-        TextDocument? afterSecond = null;
+        Nornia.Desktop.Views.Controls.ReadOnlyCodeViewport? viewport = null;
+        string? text = null;
+        int lines = 0;
 
         WpfStaContext.Run(() =>
         {
             var view = new CodeDocumentView();
-            initial = view.Document;
+            viewport = view.ViewportControl;
             view.SourceText = "class A { }";
-            afterFirst = view.Document;
             view.SourceText = "class B { }\nvoid M() { }";
-            afterSecond = view.Document;
-
-            // 窗口翻页/换文档不再 new TextDocument:同一实例上 Replace,
-            // 折叠管理器绑定与 TextSegmentCollection 跨刷新保持有效。
-            // (TextDocument 只能在持有线程访问,断言放进 STA 闭包内。)
-            Assert.Same(initial, afterFirst);
-            Assert.Same(initial, afterSecond);
-            Assert.Equal("class B { }\nvoid M() { }", afterSecond!.Text);
+            text = viewport.Buffer.Text;
+            lines = viewport.LineCount;
         });
+
+        Assert.NotNull(viewport);
+        Assert.Equal("class B { }\nvoid M() { }", text);
+        Assert.Equal(2, lines);
     }
 
     [Fact]
     public void Document_SetDocument_EqualTextIsNoOp_WithoutDocumentChanged()
     {
         var changed = 0;
-        var initial = new TextDocument("public class A { }");
-        TextDocument? current = null;
+        Nornia.Desktop.Code.CodeTextBuffer? initial = null;
+        Nornia.Desktop.Code.CodeTextBuffer? current = null;
         string? text = null;
 
         WpfStaContext.Run(() =>
         {
             var view = new CodeDocumentView();
-            initial = view.Document;
             view.SourceText = "public class A { }";
+            initial = view.ViewportControl.Buffer;
             view.DocumentChanged += (_, _) => changed++;
 
-            // 内容相等(不同字符串实例,同长度)→ 全比较后短路,不重建、不触发事件。
-            view.SourceText = "public class A { }";
             // 同一字符串实例 → 引用短路。
             var sameReference = view.SourceText;
             view.SourceText = sameReference;
 
-            current = view.Document;
+            current = view.ViewportControl.Buffer;
             text = view.SourceText;
         });
 

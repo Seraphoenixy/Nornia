@@ -1,13 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
-using ICSharpCode.AvalonEdit;
-using ICSharpCode.AvalonEdit.Rendering;
 using Nornia.Core.Models;
 using Nornia.Desktop.Code;
 using Nornia.Desktop.ViewModels;
 using Nornia.Desktop.Views;
+using Nornia.Desktop.Views.Controls;
 using Nornia.Tests.Fakes;
 using Xunit;
 using Xunit.Abstractions;
@@ -63,7 +61,7 @@ public sealed class DiffHunkActionBarPositionTests
 
     /// <summary>与视图 FindVisibleDisplayBounds 相同的算法(独立重写):显示行区间与可见
     /// visual line 的交集边界(视口坐标)。</summary>
-    private static (double Top, double Bottom)? VisibleBlockBounds(TextView textView,
+    private static (double Top, double Bottom)? VisibleBlockBounds(ReadOnlyCodeViewport viewport,
         IReadOnlyList<DiffRenderLine> lines, int blockStart, int blockEnd)
     {
         if (blockStart < 0 || blockEnd < 0)
@@ -71,16 +69,7 @@ public sealed class DiffHunkActionBarPositionTests
             return null;
         }
 
-        var visible = textView.VisualLines.Where(line =>
-            line.LastDocumentLine.LineNumber >= blockStart + 1
-            && line.FirstDocumentLine.LineNumber <= blockEnd + 1).ToArray();
-        if (visible.Length == 0)
-        {
-            return null;
-        }
-
-        return (visible.Min(line => line.VisualTop - textView.ScrollOffset.Y),
-            visible.Max(line => line.VisualTop + line.Height - textView.ScrollOffset.Y));
+        return viewport.GetLineRangeViewportBounds(blockStart + 1, blockEnd + 1);
     }
 
     private static void PumpUntil(Func<bool> condition)
@@ -124,24 +113,19 @@ public sealed class DiffHunkActionBarPositionTests
         var displayField = mode == GitDiffMode.Inline ? "_inlineLines" : "_newLines";
         var editor = mode == GitDiffMode.Inline ? view.InlineEditor : view.NewEditor;
         PumpUntil(() => tab.IsLoaded && GetDisplayLines(view, displayField).Count > 0
-            && editor.Document is { LineCount: > 1 });
+            && editor.LineCount > 1);
         window.UpdateLayout();
         WpfStaContext.PumpQueue();
         return (tab, view, window);
     }
 
-    /// <summary>把指针"悬停"到指定显示行(viewport 内)的中心:经视图的测试接缝注入指针
-    /// 位置,再向 pane 派发 PreviewMouseMove 走真实处理器链路。完全不依赖物理光标与 OS
-    /// 消息投递(真实桌面上用户操作会和 SetCursorPos 竞争,无法作为回归基线)。</summary>
-    private void HoverRow(DiffDocumentView view, TextEditor editor, int firstChangeRow, string linesField)
+    private void HoverRow(DiffDocumentView view, ReadOnlyCodeViewport editor, int firstChangeRow, string linesField)
     {
-        var textView = editor.TextArea.TextView;
         Assert.True(GetDisplayLines(view, linesField)[firstChangeRow].IsChange, $"row {firstChangeRow} 不是变更行");
-        var visualLine = textView.VisualLines.FirstOrDefault(line =>
-            line.FirstDocumentLine.LineNumber <= firstChangeRow + 1 && line.LastDocumentLine.LineNumber >= firstChangeRow + 1);
-        Assert.True(visualLine is not null, $"row {firstChangeRow} 没有对应的 visual line");
-        var viewportY = visualLine.VisualTop - textView.ScrollOffset.Y;
-        var rowCenterY = viewportY + visualLine.Height / 2;
+        var bounds = editor.GetLineRangeViewportBounds(firstChangeRow + 1, firstChangeRow + 1);
+        Assert.True(bounds is not null, $"row {firstChangeRow} 没有对应的可见行");
+        var viewportY = bounds!.Value.Top;
+        var rowCenterY = (bounds.Value.Top + bounds.Value.Bottom) / 2;
         var editorPoint = new Point(editor.ActualWidth / 2, rowCenterY);
 
         view.PointerPositionOverride = _ => editorPoint;
@@ -197,7 +181,7 @@ public sealed class DiffHunkActionBarPositionTests
             var (tab, view, window) = ShowDiff(GitDiffMode.Inline, height: 340, diff: BuildTwoBlockOneHunkDiff());
             try
             {
-                var textView = view.InlineEditor.TextArea.TextView;
+                var editor = view.InlineEditor;
                 var lines = GetDisplayLines(view, "_inlineLines");
                 // 两处修改在同一个 hunk 内:行 4-5 是块 1,行 9-10 是块 2。
                 Assert.Equal(0, lines[4].HunkIndex);
@@ -206,12 +190,12 @@ public sealed class DiffHunkActionBarPositionTests
 
                 HoverRow(view, view.InlineEditor, firstChangeRow: 4, "_inlineLines");
                 var top1 = Canvas.GetTop(view.InlineHunkActionBar);
-                AssertBarAnchoredToRange("块1", view.InlineHunkActionBar, textView, lines, 4, 5, 2,
+                AssertBarAnchoredToRange("块1", view.InlineHunkActionBar, editor, lines, 4, 5, 2,
                     (view.InlineRestoreHunkButton, view.InlineStageHunkButton, view.InlineUnstageHunkButton));
 
                 HoverRow(view, view.InlineEditor, firstChangeRow: 9, "_inlineLines");
                 var top2 = Canvas.GetTop(view.InlineHunkActionBar);
-                AssertBarAnchoredToRange("块2", view.InlineHunkActionBar, textView, lines, 9, 10, 2,
+                AssertBarAnchoredToRange("块2", view.InlineHunkActionBar, editor, lines, 9, 10, 2,
                     (view.InlineRestoreHunkButton, view.InlineStageHunkButton, view.InlineUnstageHunkButton));
 
                 Assert.True(top2 - top1 > 10,
@@ -255,13 +239,13 @@ public sealed class DiffHunkActionBarPositionTests
                 var (blockStart1, blockEnd1) = Expand(newLines, changedRows[0]);
                 HoverRow(view, view.NewEditor, blockStart1, "_newLines");
                 var top1 = Canvas.GetTop(view.SideHunkActionBar);
-                AssertBarAnchoredToRange("并排块1", view.SideHunkActionBar, view.NewEditor.TextArea.TextView, newLines,
+                AssertBarAnchoredToRange("并排块1", view.SideHunkActionBar, view.NewEditor, newLines,
                     blockStart1, blockEnd1, left, buttons);
 
                 var (blockStart2, blockEnd2) = Expand(newLines, changedRows[^1]);
                 HoverRow(view, view.NewEditor, blockStart2, "_newLines");
                 var top2 = Canvas.GetTop(view.SideHunkActionBar);
-                AssertBarAnchoredToRange("并排块2", view.SideHunkActionBar, view.NewEditor.TextArea.TextView, newLines,
+                AssertBarAnchoredToRange("并排块2", view.SideHunkActionBar, view.NewEditor, newLines,
                     blockStart2, blockEnd2, left, buttons);
 
                 Assert.True(top2 - top1 > 10,
@@ -282,20 +266,20 @@ public sealed class DiffHunkActionBarPositionTests
             var (tab, view, window) = ShowDiff(GitDiffMode.Inline, height: 260);
             try
             {
-                var textView = view.InlineEditor.TextArea.TextView;
+                var editor = view.InlineEditor;
                 var lines = GetDisplayLines(view, "_inlineLines");
 
                 // 悬停第一个 hunk(变更行 4-5)。
                 HoverRow(view, view.InlineEditor, firstChangeRow: 4, "_inlineLines");
-                AssertBarCenteredOnHunk("hunk1", view.InlineHunkActionBar, textView, lines, lines[4].HunkIndex,
+                AssertBarCenteredOnHunk("hunk1", view.InlineHunkActionBar, editor, lines, lines[4].HunkIndex,
                     expectedLeft: 2, configuredButtons: (view.InlineRestoreHunkButton, view.InlineStageHunkButton, view.InlineUnstageHunkButton));
 
                 // 滚动后再悬停第二个 hunk:坐标换算必须跟随滚动偏移。
-                view.InlineEditor.ScrollToVerticalOffset(textView.DefaultLineHeight * 8);
+                view.InlineEditor.ScrollToVerticalOffset(editor.LineHeight * 8);
                 WpfStaContext.PumpQueue();
-                Assert.True(textView.ScrollOffset.Y > 0, "窗口太小未能产生滚动,探针前提失效");
+                Assert.True(editor.VerticalOffset > 0, "窗口太小未能产生滚动,探针前提失效");
                 HoverRow(view, view.InlineEditor, firstChangeRow: 13, "_inlineLines");
-                AssertBarCenteredOnHunk("hunk2(滚动后)", view.InlineHunkActionBar, textView, lines, lines[13].HunkIndex,
+                AssertBarCenteredOnHunk("hunk2(滚动后)", view.InlineHunkActionBar, editor, lines, lines[13].HunkIndex,
                     expectedLeft: 2, configuredButtons: (view.InlineRestoreHunkButton, view.InlineStageHunkButton, view.InlineUnstageHunkButton));
             }
             finally
@@ -320,7 +304,7 @@ public sealed class DiffHunkActionBarPositionTests
                 // 初始等分列:操作条应在 new 编辑器 gutter(new 编辑器起点 + 2.5px)。
                 HoverRow(view, view.NewEditor, firstChangeRow, "_newLines");
                 var initialLeft = view.NewEditor.TransformToAncestor(pane).Transform(new Point(0, 0)).X + 2.5;
-                AssertBarCenteredOnHunk("并排 hunk1", view.SideHunkActionBar, view.NewEditor.TextArea.TextView, newLines,
+                AssertBarCenteredOnHunk("并排 hunk1", view.SideHunkActionBar, view.NewEditor, newLines,
                     newLines[firstChangeRow].HunkIndex, expectedLeft: initialLeft,
                     configuredButtons: (view.SideRestoreHunkButton, view.SideStageHunkButton, view.SideUnstageHunkButton));
 
@@ -333,7 +317,7 @@ public sealed class DiffHunkActionBarPositionTests
                 HoverRow(view, view.NewEditor, firstChangeRow, "_newLines");
                 var draggedLeft = view.NewEditor.TransformToAncestor(pane).Transform(new Point(0, 0)).X + 2.5;
                 Assert.True(Math.Abs(draggedLeft - initialLeft) > 10, "分隔条拖动未生效,探针前提失效");
-                AssertBarCenteredOnHunk("并排 hunk1(分隔条拖动后)", view.SideHunkActionBar, view.NewEditor.TextArea.TextView, newLines,
+                AssertBarCenteredOnHunk("并排 hunk1(分隔条拖动后)", view.SideHunkActionBar, view.NewEditor, newLines,
                     newLines[firstChangeRow].HunkIndex, expectedLeft: draggedLeft,
                     configuredButtons: (view.SideRestoreHunkButton, view.SideStageHunkButton, view.SideUnstageHunkButton));
             }
@@ -344,7 +328,7 @@ public sealed class DiffHunkActionBarPositionTests
         });
     }
 
-    private void AssertBarCenteredOnHunk(string phase, Border bar, TextView textView,
+    private void AssertBarCenteredOnHunk(string phase, Border bar, ReadOnlyCodeViewport viewport,
         IReadOnlyList<DiffRenderLine> lines, int hunkIndex, double expectedLeft,
         (Button Restore, Button Stage, Button Unstage) configuredButtons)
     {
@@ -365,10 +349,10 @@ public sealed class DiffHunkActionBarPositionTests
         }
 
         Assert.True(start >= 0, $"{phase}: hunk {hunkIndex} 没有变更行");
-        AssertBarAnchoredToRange(phase, bar, textView, lines, start, end, expectedLeft, configuredButtons);
+        AssertBarAnchoredToRange(phase, bar, viewport, lines, start, end, expectedLeft, configuredButtons);
     }
 
-    private void AssertBarAnchoredToRange(string phase, Border bar, TextView textView,
+    private void AssertBarAnchoredToRange(string phase, Border bar, ReadOnlyCodeViewport viewport,
         IReadOnlyList<DiffRenderLine> lines, int blockStart, int blockEnd, double expectedLeft,
         (Button Restore, Button Stage, Button Unstage) configuredButtons)
     {
@@ -380,7 +364,7 @@ public sealed class DiffHunkActionBarPositionTests
 
         var left = Canvas.GetLeft(bar);
         var top = Canvas.GetTop(bar);
-        var bounds = VisibleBlockBounds(textView, lines, blockStart, blockEnd);
+        var bounds = VisibleBlockBounds(viewport, lines, blockStart, blockEnd);
         Assert.True(bounds is not null, $"{phase}: 显示行 [{blockStart},{blockEnd}] 没有可见行");
         var expectedTop = Math.Max(2, (bounds!.Value.Top + bounds.Value.Bottom - bar.ActualHeight) / 2);
         _output.WriteLine($"[{phase}] bar left={left:0.##} top={top:0.##} expected left={expectedLeft:0.##} top={expectedTop:0.##}");

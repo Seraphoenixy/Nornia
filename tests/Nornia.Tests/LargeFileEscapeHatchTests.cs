@@ -28,9 +28,16 @@ public sealed class LargeFileEscapeHatchTests : IDisposable
 
         tab.OpenFullAnywayCommand.Execute(null);
 
-        // 上限抬升立即生效(窗口化上限 64KB > 文件 2KB → 重载后为全文);重载异步完成。
+        // 上限抬升立即生效(窗口化上限 64KB > 文件 2KB → 重载后为全文)。
+        // 重载异步完成,可能在本行之前就已结束,因此等待终态而不是断言瞬时的 IsLoading。
         Assert.Equal(64L * 1024, tab.ContentLimits.FullSourceBytes);
-        Assert.True(tab.IsLoading);
+        var deadline = Environment.TickCount64 + 10_000;
+        while (tab.IsLoading || tab.CapacityTier != ReadOnlyContentTier.Full)
+        {
+            Assert.True(Environment.TickCount64 < deadline, "Escape hatch reload did not finish in time.");
+            await Task.Delay(10);
+        }
+        Assert.NotEmpty(tab.Content);
     }
 
     [Fact]

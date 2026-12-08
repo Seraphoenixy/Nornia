@@ -29,7 +29,6 @@
     <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <!-- Read-only code reading workbench (MIT): syntax highlighting / folding / custom rendering. -->
-    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
     <!-- TextMate tokenization used by the read-only language-presentation pipeline (MIT). -->
     <PackageReference Include="TextMateSharp" Version="2.0.4" />
     <PackageReference Include="TextMateSharp.Grammars" Version="2.0.4" />

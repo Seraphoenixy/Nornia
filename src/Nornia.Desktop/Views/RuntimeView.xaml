@@ -21,7 +21,22 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <TextBlock Text="筛选" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" ToolTip="按名称或版本筛选" Width="200" />
+        <Grid Width="200">
+          <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="按名称或版本筛选" />
+          <TextBlock Text="按名称或版本筛选" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                     VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding FilterText}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
       </StackPanel>
       <WrapPanel Grid.Column="1" Style="{StaticResource ToolbarActionsStyle}">
         <Button Content="移除所选" Command="{Binding RemoveCommand}" ToolTip="{Binding RemoveButtonTooltip}" Style="{StaticResource DangerButton}" />

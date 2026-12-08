@@ -19,9 +19,13 @@ public sealed class DesktopCommandBootstrapper(ICommandRegistry registry, IKeybi
         if (_registered) return;
         _registered = true;
 
-        Add("workbench.action.showCommands", "显示所有命令", "常用", Codicons.Menu, "ctrl+shift+p");
+        Add("workbench.action.showCommands", "显示所有命令", "常用", Codicons.Menu, "ctrl+shift+p", alternateKey: "f1");
         Add("workbench.action.quickOpen", "快速打开文件", "文件", Codicons.GoToFile, "ctrl+p");
         Add("workbench.action.findInFiles", "在文件中查找", "文件", Codicons.Search, "ctrl+shift+f");
+        Add("nornia.page.explorer", "打开资源管理器", "视图", Codicons.Files, "ctrl+shift+e");
+        Add("nornia.page.git", "打开源代码管理", "视图", Codicons.SourceControl, "ctrl+shift+g");
+        Add("workbench.action.navigateBack", "后退", "转到", Codicons.ArrowLeft, "alt+left", "!terminalFocus");
+        Add("workbench.action.navigateForward", "前进", "转到", Codicons.ArrowRight, "alt+right", "!terminalFocus");
         Add("workbench.action.openSettings", "打开设置", "首选项", Codicons.Settings, "ctrl+,");
         Add("workbench.action.openGlobalKeybindings", "打开键盘快捷方式", "首选项", Codicons.Keyboard, "ctrl+k ctrl+s");
         Add("nornia.project.open", "打开项目目录", "文件", Codicons.FolderOpened);
@@ -98,11 +102,23 @@ public sealed class DesktopCommandBootstrapper(ICommandRegistry registry, IKeybi
     /// 焦点刷新不会在它上面跑),那两个命令就会在面板里永远灰着。copyFocused/selectAllFocused 的
     /// 焦点判断只在分发时做:执行体本身就是按当前焦点元素决定要不要动作的。</summary>
     private void Add(string id, string title, string category, string glyph, string key = "", string? when = null,
-        bool dispatchOnly = false) =>
-        registry.Register(new(id, title, category, glyph,
-            string.IsNullOrWhiteSpace(key) ? [] : [new(key, id, when, IsDefault: true)],
+        bool dispatchOnly = false, string? alternateKey = null)
+    {
+        var keys = new List<KeybindingDefinition>();
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            keys.Add(new(key, id, when, IsDefault: true));
+        }
+
+        if (!string.IsNullOrWhiteSpace(alternateKey))
+        {
+            keys.Add(new(alternateKey, id, when, IsDefault: true));
+        }
+
+        registry.Register(new(id, title, category, glyph, keys,
             execution => ExecuteAsync(id, execution), Enablement: dispatchOnly ? null : when,
             MenuPlacements: [new("commandPalette", category)]));
+    }
 
     private async Task ExecuteAsync(string id, CommandExecutionContext execution)
     {
@@ -114,6 +130,10 @@ public sealed class DesktopCommandBootstrapper(ICommandRegistry registry, IKeybi
             case "workbench.action.showCommands": Run(viewModel.ShowCommandPaletteCommand); break;
             case "workbench.action.quickOpen": await RunAsync(viewModel.ShowQuickOpenCommand); break;
             case "workbench.action.findInFiles": Run(viewModel.OpenSearchCommand); break;
+            case "nornia.page.explorer": viewModel.NavigateToExplorer(); break;
+            case "nornia.page.git": Run(viewModel.OpenGitCommand); break;
+            case "workbench.action.navigateBack": Run(viewModel.GoBackCommand); break;
+            case "workbench.action.navigateForward": Run(viewModel.GoForwardCommand); break;
             case "workbench.action.openSettings": viewModel.OpenSettings(false); break;
             case "workbench.action.openGlobalKeybindings": viewModel.OpenSettings(true); break;
             case "nornia.project.open": Run(viewModel.OpenProjectDirectoryCommand); break;

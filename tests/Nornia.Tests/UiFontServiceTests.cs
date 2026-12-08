@@ -136,7 +136,7 @@ public sealed class UiFontServiceTests
         Assert.Equal(35, UiFontService.BaseValues["SizeTabBar"]);
         Assert.Equal(28, UiFontService.BaseValues["SizeStatusBar"]);
         Assert.Equal(22, UiFontService.BaseValues["SizeRowSm"]);
-        Assert.Equal(22, UiFontService.BaseValues["SizeTableRow"]);
+        Assert.Equal(32, UiFontService.BaseValues["SizeTableRow"]);
         Assert.Equal(48, UiFontService.BaseValues["SizeActivity"]);
         Assert.Equal(24, UiFontService.BaseValues["IconActivity"]);
     }

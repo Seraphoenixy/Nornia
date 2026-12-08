@@ -389,6 +389,8 @@ public sealed class CodePresentationService : ICodePresentationService
 /// 会话在 gate 内逐行扫描(行粒度交错,吞吐近似并行)。</summary>
 public sealed class TextMateGrammarStore
 {
+    public static TextMateGrammarStore Shared { get; } = new();
+
     /// <summary>已编译 grammar + 其扫描互斥门。</summary>
     public sealed record Loaded(IGrammar Grammar, object Gate);
 
@@ -782,7 +784,7 @@ public sealed class TextMateLanguageTokenizer : ILanguageTokenizer
 
     }
 
-    private static bool IsLanguageKeyword(string languageId, ReadOnlySpan<char> token) =>
+    internal static bool IsLanguageKeyword(string languageId, ReadOnlySpan<char> token) =>
         languageId == "csharp" && token switch
         {
             "abstract" or "as" or "base" or "bool" or "break" or "byte" or "case" or "catch" or

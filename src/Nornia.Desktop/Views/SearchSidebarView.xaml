@@ -68,13 +68,18 @@
     <DataTemplate DataType="{x:Type local:SearchTreeNode}">
       <Grid MinHeight="{DynamicResource SizeRowSm}">
         <controls:SidebarTreeGuideLayer GuideLefts="{Binding AncestorGuideLefts}" ShowGuides="True" />
+        <!-- 容器行(工作区/文件夹/含匹配的文件)与资源管理器、源代码管理树同一手势:
+             单击行体即折叠/展开;匹配行由列表的 PreviewMouseLeftButtonUp 先接管打开预览,
+             双击仍为固定打开。 -->
         <controls:SidebarRowChrome Indent="{Binding Indent}" ShowExpander="{Binding HasChildren}"
                                     ShowGlyph="{Binding ShowsGlyph}"
                                     GlyphInExpanderCell="{Binding GlyphInExpanderCell}"
                                     IsExpanded="{Binding IsExpanded}"
                                     MinHeight="{DynamicResource SizeRowSm}"
                                     ToggleCommand="{Binding DataContext.ToggleNodeCommand, RelativeSource={RelativeSource AncestorType=views:SearchSidebarView}}"
-                                    ToggleCommandParameter="{Binding}">
+                                    ToggleCommandParameter="{Binding}"
+                                    RowCommand="{Binding DataContext.ToggleNodeCommand, RelativeSource={RelativeSource AncestorType=views:SearchSidebarView}}"
+                                    RowCommandParameter="{Binding}">
         <controls:SidebarRowChrome.GlyphContent>
           <Grid Width="20" Height="{DynamicResource SizeRowSm}">
             <controls:SidebarFileTypeBadge Path="{Binding FullPath}"
@@ -98,7 +103,8 @@
           </Grid>
         </controls:SidebarRowChrome.GlyphContent>
         <controls:SidebarRowChrome.MainContent>
-          <Grid MinWidth="0" MinHeight="{DynamicResource SizeRowSm}" Margin="0,0,8,0" ToolTip="{Binding ToolTipText}">
+          <Grid MinWidth="0" MinHeight="{DynamicResource SizeRowSm}" Margin="0,0,8,0" ToolTip="{Binding ToolTipText}"
+                ToolTipService.Placement="Right">
             <Grid MinWidth="0" Margin="4,0,0,0" VerticalAlignment="Center">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -176,23 +182,71 @@
     <controls:SidebarShell.BodyContent>
       <DockPanel>
       <StackPanel DockPanel.Dock="Top" Margin="8,6,8,0">
-        <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                 ToolTip="搜索（↓ 进入结果 · Alt+C 大小写 · Alt+W 全词 · Alt+R 正则）" AutomationProperties.Name="{loc:StringLoc Key=Search_Placeholder}" />
+        <!-- 提示放在输入框水印里,不挂 ToolTip:提示弹层出现在输入框下方时会盖住
+             选项按钮并拦截点击。 -->
+        <Grid>
+          <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                   AutomationProperties.Name="{loc:StringLoc Key=Search_Placeholder}" />
+          <TextBlock Text="搜索（↓ 进入结果 · Alt+C/W/R 选项）" IsHitTestVisible="False"
+                     Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource TypeBody}"
+                     VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding SearchText}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
           <CheckBox Style="{StaticResource SearchOptionToggleStyle}" Width="28" Content="Aa" IsChecked="{Binding SearchCaseSensitive}"
-                    ToolTip="{loc:StringLoc Key=Search_CaseSensitive}" Margin="0,0,4,0" />
+                    AutomationProperties.Name="{loc:StringLoc Key=Search_CaseSensitive}" Margin="0,0,4,0" />
           <CheckBox Style="{StaticResource SearchOptionToggleStyle}" Width="28" Content="ab" IsChecked="{Binding SearchWholeWord}"
-                    ToolTip="{loc:StringLoc Key=Search_WholeWord}" Margin="0,0,4,0" />
+                    AutomationProperties.Name="{loc:StringLoc Key=Search_WholeWord}" Margin="0,0,4,0" />
           <CheckBox Style="{StaticResource SearchOptionToggleStyle}" Width="28" Content=".*" IsChecked="{Binding SearchUseRegex}"
-                    ToolTip="{loc:StringLoc Key=Search_Regex}" />
+                    AutomationProperties.Name="{loc:StringLoc Key=Search_Regex}" />
           <Button Style="{StaticResource IconButton}" Content="{StaticResource CodiconMore}" FontFamily="{StaticResource IconFontFamily}"
                   ToolTip="{loc:StringLoc Key=Search_ToggleDetails}" Command="{Binding ToggleSearchDetailsCommand}" Margin="8,0,0,0" />
         </StackPanel>
         <StackPanel Visibility="{Binding ShowSearchDetails, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,2,0,0">
           <TextBlock Text="{loc:StringLoc Key=Search_IncludeLabel}" Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource TypeBody}" Margin="0,2,0,0" />
-          <TextBox Text="{Binding IncludePattern, UpdateSourceTrigger=PropertyChanged}" ToolTip="{loc:StringLoc Key=Search_Include}" Margin="0,2,0,0" />
+          <Grid Margin="0,2,0,0">
+            <TextBox Text="{Binding IncludePattern, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{loc:StringLoc Key=Search_Include}" />
+            <TextBlock Text="例如 **/*.cs" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                       FontSize="{DynamicResource TypeBody}" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IncludePattern}" Value="">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
           <TextBlock Text="{loc:StringLoc Key=Search_ExcludeLabel}" Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource TypeBody}" Margin="0,5,0,0" />
-          <TextBox Text="{Binding ExcludePattern, UpdateSourceTrigger=PropertyChanged}" ToolTip="{loc:StringLoc Key=Search_Exclude}" Margin="0,2,0,0" />
+          <Grid Margin="0,2,0,0">
+            <TextBox Text="{Binding ExcludePattern, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{loc:StringLoc Key=Search_Exclude}" />
+            <TextBlock Text="例如 **/generated/**" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                       FontSize="{DynamicResource TypeBody}" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding ExcludePattern}" Value="">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
           <CheckBox Style="{StaticResource SearchOptionToggleStyle}"
                     Content="{loc:StringLoc Key=Search_UseIgnoreFiles}" IsChecked="{Binding UseIgnoreFiles}"
                     HorizontalAlignment="Left" Padding="6,0" Margin="0,5,0,0" />
@@ -205,13 +259,24 @@
           <Button Grid.Column="1" Content="{loc:StringLoc Key=Search_Cancel}" Style="{StaticResource PrimaryButton}" Command="{Binding CancelSearchCommand}"
                   Visibility="{Binding IsSearching, Converter={StaticResource BooleanToVisibilityConverter}}" Padding="8,2" MinHeight="22" />
         </Grid>
-        <TextBlock Text="{Binding SearchSummary}" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource TypeBody}" />
+        <TextBlock Text="{Binding SearchSummary}" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource TypeBody}"
+                   ToolTip="Enter 打开预览或折叠/展开 · Ctrl+Enter 固定打开 · 单击 / ←/→ 折叠/展开 · Esc 返回搜索框" />
         <TextBlock Text="{loc:StringLoc Key=Search_Truncated}" Foreground="{DynamicResource WarningBrush}" FontSize="{DynamicResource TypeBody}"
                    Visibility="{Binding IsTruncated, Converter={StaticResource BooleanToVisibilityConverter}}" />
+        <!-- 忽略规则整目录跳过文件,结果可能少于文件实际命中数:搜索结束后常驻一行提示,
+             并提供一键改为包含被忽略的文件。 -->
+        <StackPanel Orientation="Horizontal" Margin="0,2,0,0"
+                    ToolTip="{loc:StringLoc Key=Search_IgnoreHintToolTip}" ToolTipService.Placement="Right"
+                    Visibility="{Binding ShowsIgnoreHint, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <TextBlock Text="{loc:StringLoc Key=Search_IgnoreHint}" Foreground="{DynamicResource SubtleTextBrush}"
+                     FontSize="{DynamicResource TypeBody}" VerticalAlignment="Center" />
+          <Button Style="{StaticResource LinkButton}" Content="{loc:StringLoc Key=Search_IncludeIgnoredFiles}"
+                  FontSize="{DynamicResource TypeBody}" Padding="4,0"
+                  Command="{Binding IncludeIgnoredFilesCommand}" VerticalAlignment="Center" />
+        </StackPanel>
       </StackPanel>
 
       <ListBox ItemsSource="{Binding Rows}" ItemContainerStyle="{StaticResource SidebarRowItemStyle}"
-               ToolTip="Enter 打开预览 · Ctrl+Enter 固定打开 · ←/→ 折叠/展开 · Esc 返回搜索框"
                Background="Transparent" BorderThickness="0" Padding="0,6,8,0"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"

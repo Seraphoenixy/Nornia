@@ -264,6 +264,33 @@ public sealed class MarkdownOutlineSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task OpenFile_RestoresFindTextOnlyWhenFindBarOpens()
+    {
+        using var fixture = new RestoreFixture();
+        var path = Path.Combine(fixture.WorkspacePath, "restore-search.txt");
+        await File.WriteAllTextAsync(path, "alpha beta\nalpha gamma\n");
+        await fixture.ActivateAsync();
+
+        var reading = new EditorReadingState(SearchText: "alpha");
+        await fixture.Store.CommitAsync(new([new(ApplicationStateField.WorkspaceReadingState, reading,
+            fixture.WorkspaceKey, path)]));
+
+        await fixture.Editor.OpenFileAsync(path);
+
+        // 恢复阶段只挂起查找词:执行查找会把当前匹配置为 0,视图随之选中并居中首个匹配,
+        // 新打开的预览会出现"先选中几个字母"的现象。
+        var tab = Assert.IsType<FilePreviewTab>(fixture.Editor.SelectedTab);
+        Assert.Equal(string.Empty, tab.SearchText);
+        Assert.Equal(0, tab.MatchCount);
+        Assert.Equal(-1, tab.CurrentMatchViewIndex);
+
+        tab.OpenFindBarCommand.Execute(null);
+
+        Assert.Equal("alpha", tab.SearchText);
+        Assert.Equal(2, tab.MatchCount);
+    }
+
+    [Fact]
     public void EditorReadingState_OmitsEmptyAnchorWhenSerializingRoundTrip()
     {
         var reading = new EditorReadingState(MarkdownVerticalOffset: 80, MarkdownAnchor: null, MarkdownHeadingLine: 0);

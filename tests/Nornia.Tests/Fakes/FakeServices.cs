@@ -541,6 +541,12 @@ internal sealed class FakeGitService : IGitService
 
     public string DiffRevision { get; set; } = "revision-1";
     public Dictionary<string, string> DiffRevisions { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>设置后,修订查询会等待该信号,用于制造"两次刷新重叠"的确定性时序。</summary>
+    public TaskCompletionSource? DiffRevisionGate { get; set; }
+
+    /// <summary>每次修订查询的路径(断言重复刷新是否被合并)。</summary>
+    public List<string> DiffRevisionRequests { get; } = [];
     public List<(string RepositoryPath, string Path, bool Staged, bool IsUntracked)> DiffRequests { get; } = [];
     public string RawDiff { get; set; } = string.Empty;
     public IReadOnlyList<GitCommitInfo> Logs { get; set; } = [];
@@ -702,8 +708,16 @@ internal sealed class FakeGitService : IGitService
         return Task.FromResult(result);
     }
 
-    public Task<string> GetDiffRevisionAsync(string repositoryPath, string path, bool staged, bool isUntracked = false, CancellationToken cancellationToken = default) =>
-        Task.FromResult(DiffRevisions.TryGetValue(path, out var revision) ? revision : DiffRevision);
+    public async Task<string> GetDiffRevisionAsync(string repositoryPath, string path, bool staged, bool isUntracked = false, CancellationToken cancellationToken = default)
+    {
+        DiffRevisionRequests.Add(path);
+        if (DiffRevisionGate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        return DiffRevisions.TryGetValue(path, out var revision) ? revision : DiffRevision;
+    }
 
     public Task<string> GetRawDiffAsync(string repositoryPath, bool staged, IReadOnlyList<string>? paths = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(RawDiff);

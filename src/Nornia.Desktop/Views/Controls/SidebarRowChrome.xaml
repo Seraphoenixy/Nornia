@@ -22,7 +22,10 @@
     </Style>
   </UserControl.Resources>
 
-  <Grid Margin="{Binding Indent, ElementName=Root}" PreviewMouseLeftButtonUp="Row_PreviewMouseLeftButtonUp">
+  <Border Background="Transparent"
+          Padding="{Binding Indent, ElementName=Root}"
+          PreviewMouseLeftButtonUp="Row_PreviewMouseLeftButtonUp">
+    <Grid Background="Transparent">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="18" />
       <ColumnDefinition x:Name="GlyphColumn" Width="0" />
@@ -82,5 +85,6 @@
     <ContentPresenter Grid.Column="4"
                       Content="{Binding TrailingContent, ElementName=Root}"
                       VerticalAlignment="Center" />
-  </Grid>
+    </Grid>
+  </Border>
 </UserControl>

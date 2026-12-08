@@ -16,6 +16,7 @@
     <DockPanel LastChildFill="False">
       <StackPanel>
         <TextBlock Text="缓存" Style="{StaticResource PageTitleStyle}" />
+        <TextBlock Text="扫描 AppData 中可清理的缓存目录，勾选后统一清理" Style="{StaticResource SubtitleTextStyle}" Margin="0,2,0,0" />
       </StackPanel>
       <Button Command="{Binding ScanCommand}" DockPanel.Dock="Right" VerticalAlignment="Center" ToolTip="重新扫描 AppData 中的缓存目录">
         <Button.Style>
@@ -32,7 +33,7 @@
       </Button>
     </DockPanel>
     <!-- Filter row -->
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,8" VerticalAlignment="Center">
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,12,0,8" VerticalAlignment="Center">
       <TextBlock Text="类型" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
       <ComboBox ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding TypeFilter}" Width="110" />
       <TextBlock Text="置信度" VerticalAlignment="Center" Margin="{StaticResource GapLeftMd}" />
@@ -50,7 +51,7 @@
         <Button Content="选择高置信" Command="{Binding SelectHighConfidenceCommand}" />
       </StackPanel>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <TextBlock Text="{Binding TotalSizeSummary}" />
+        <TextBlock Text="{Binding TotalSizeSummary}" FontWeight="SemiBold" Foreground="{DynamicResource BrightTextBrush}" />
         <TextBlock Text="{Binding SelectedSummary}" Foreground="{DynamicResource MutedTextBrush}" Margin="{StaticResource GapLeftSm}" />
       </StackPanel>
     </DockPanel>
@@ -119,7 +120,7 @@
               <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                        Background="Transparent" ToolTip="勾选后纳入当前分类的清理范围" />
+                        Background="Transparent" AutomationProperties.Name="勾选后纳入当前分类的清理范围" />
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
@@ -134,7 +135,6 @@
       <views:EmptyStateControl Icon="{StaticResource CodiconSearch}" Title="未发现可管理的缓存目录。" Description="点击“扫描缓存”开始。"
                                  ActionText="扫描缓存" ActionCommand="{Binding ScanCommand}" />
     </Border>
-    <TextBlock Grid.Row="6" Margin="0,8,0,0" Text="{Binding CleanupResultSummary}" Foreground="{DynamicResource SuccessBrush}"
-               Visibility="{Binding CleanupResultSummary, Converter={StaticResource StringEmptyToCollapsedConverter}}" />
+    <Border Grid.Row="6" Margin="0,8,0,0" Style="{StaticResource InfoBannerStyle}" Visibility="{Binding CleanupResultSummary, Converter={StaticResource StringEmptyToCollapsedConverter}}"><TextBlock Text="{Binding CleanupResultSummary}" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" /></Border>
   </Grid>
 </UserControl>

@@ -34,6 +34,25 @@ public sealed class ScopedSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task UserCommitFromLanguageSession_ReachesOtherLanguageSessionsInSameWorkspace()
+    {
+        using var service = CreateService();
+        var workspace = Path.Combine(_root, "repo");
+        Directory.CreateDirectory(workspace);
+        await using var csharp = await service.OpenSessionAsync(new SettingsContext(workspace, "csharp"));
+        await using var xml = await service.OpenSessionAsync(new SettingsContext(workspace, "xml"));
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        xml.Changed += (_, _) => received.TrySetResult();
+
+        AssertSuccess(await csharp.CommitAsync(SettingScope.User,
+            [new(BuiltInSettingsCatalog.EditorFontSize.Id, JsonValue.Create(19d))]));
+
+        var winner = await Task.WhenAny(received.Task, Task.Delay(10_000));
+        Assert.Same(received.Task, winner);
+        Assert.Equal(19d, xml.Current!.Effective(BuiltInSettingsCatalog.EditorFontSize));
+    }
+
+    [Fact]
     public async Task Commit_PreservesCommentsUnknownKeysAndTrailingComma()
     {
         var userPath = Path.Combine(_root, "settings.jsonc");

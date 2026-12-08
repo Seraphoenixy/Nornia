@@ -218,9 +218,13 @@ public partial class GitViewModel : PageViewModel, INavigationTarget
     /// <summary>用户折叠的目录(会话级,按完整目录路径)。</summary>
     private readonly HashSet<string> _collapsedFolders = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>状态刷新按路径恢复选中项时,选中变化是程序化维护,不是用户点击:它不得再次
+    /// 请求打开 diff(否则每次状态变化都会重新激活/重建标签,打断当前阅读)。</summary>
+    private bool _suppressSelectionDiffOpen;
+
     partial void OnSelectedUnstagedTreeRowChanged(ScmRowNode? value)
     {
-        if (value is ScmFileNode { Change: { } change })
+        if (value is ScmFileNode { Change: { } change } && !_suppressSelectionDiffOpen)
         {
             // 单击开预览 diff(VS Code SCM 语义;双击改开文件,见 OpenChangeFilePermanent)。
             RaiseDiffOpenRequested(change, isPreview: true);
@@ -229,7 +233,7 @@ public partial class GitViewModel : PageViewModel, INavigationTarget
 
     partial void OnSelectedStagedTreeRowChanged(ScmRowNode? value)
     {
-        if (value is ScmFileNode { Change: { } change })
+        if (value is ScmFileNode { Change: { } change } && !_suppressSelectionDiffOpen)
         {
             RaiseDiffOpenRequested(change, isPreview: true);
         }
@@ -1861,7 +1865,7 @@ public partial class GitViewModel : PageViewModel, INavigationTarget
     // as soon as the other list fails to find the item — so each list selects its own row.
     partial void OnSelectedUnstagedChangeChanged(GitChangeItem? value)
     {
-        if (value is not null)
+        if (value is not null && !_suppressSelectionDiffOpen)
         {
             // 单击开预览 diff(VS Code SCM 语义;双击改开文件,见 OpenChangeFilePermanent)。
             RaiseDiffOpenRequested(value, isPreview: true);
@@ -1870,7 +1874,7 @@ public partial class GitViewModel : PageViewModel, INavigationTarget
 
     partial void OnSelectedStagedChangeChanged(GitChangeItem? value)
     {
-        if (value is not null)
+        if (value is not null && !_suppressSelectionDiffOpen)
         {
             RaiseDiffOpenRequested(value, isPreview: true);
         }
@@ -2398,19 +2402,48 @@ public partial class GitViewModel : PageViewModel, INavigationTarget
 
         // Restore each list's selection by path; follow a change that moved between lists (e.g. the
         // user staged the selected change) so the highlighted row tracks its new location.
-        SelectedUnstagedChange = UnstagedChanges.FirstOrDefault(item => item.Path == previousUnstaged);
-        SelectedStagedChange = StagedChanges.FirstOrDefault(item => item.Path == previousStaged);
-        if (SelectedUnstagedChange is null && previousUnstaged is not null)
+        // 恢复选中项是程序化维护:期间不得触发 DiffOpenRequested,否则一次状态刷新就会把
+        // 当前活动标签切回(或重建)该文件的 diff。
+        var previousSuppression = _suppressSelectionDiffOpen;
+        _suppressSelectionDiffOpen = true;
+        try
         {
-            SelectedStagedChange ??= StagedChanges.FirstOrDefault(item => item.Path == previousUnstaged);
+            SelectedUnstagedChange = UnstagedChanges.FirstOrDefault(item => item.Path == previousUnstaged);
+            SelectedStagedChange = StagedChanges.FirstOrDefault(item => item.Path == previousStaged);
+            if (SelectedUnstagedChange is null && previousUnstaged is not null)
+            {
+                SelectedStagedChange ??= StagedChanges.FirstOrDefault(item => item.Path == previousUnstaged);
+            }
+
+            if (SelectedStagedChange is null && previousStaged is not null)
+            {
+                SelectedUnstagedChange ??= UnstagedChanges.FirstOrDefault(item => item.Path == previousStaged);
+            }
+
+            // The tree source is rebuilt from fresh row instances; the TreeView resolves that as a
+            // programmatic selection change too, so keep suppression active across the rebuild.
+            RebuildTreeRows();
+        }
+        finally
+        {
+            _suppressSelectionDiffOpen = previousSuppression;
         }
 
-        if (SelectedStagedChange is null && previousStaged is not null)
-        {
-            SelectedUnstagedChange ??= UnstagedChanges.FirstOrDefault(item => item.Path == previousStaged);
-        }
+        _ = NotifyEditorOfStatusAsync(status);
+    }
 
-        RebuildTreeRows();
+    /// <summary>把状态发布推给打开的 Diff 标签:侧别切换(未跟踪→已暂存)与内部暂存/提交不会
+    /// 经过仓库监视器,标签只能由这里刷新。</summary>
+    private async Task NotifyEditorOfStatusAsync(GitRepositoryStatus status)
+    {
+        try
+        {
+            await _editor.ApplyRepositoryStatusAsync(RepositoryPath, status).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            LogService.Write("WARNING", $"无法同步打开的 Diff 标签：{ex.Message}");
+        }
     }
 
     private static void PruneSelection<T>(ObservableCollection<T> selection, ObservableCollection<T> current)

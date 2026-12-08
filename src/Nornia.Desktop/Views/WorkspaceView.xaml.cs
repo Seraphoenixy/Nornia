@@ -2,6 +2,7 @@ using Nornia.Desktop.Services;
 using Nornia.Desktop.ViewModels;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Nornia.Desktop.Views;
@@ -11,6 +12,8 @@ public partial class WorkspaceView : UserControl
     private WorkspaceViewModel? _viewModel;
     private VirtualizedScrollAnchorGuard? _anchorGuard;
     private ListBox? _rows;
+    private WorkspaceFileRow? _fileReopenCandidate;
+    private ListBox? _fileReopenList;
 
     public WorkspaceView()
     {
@@ -99,11 +102,32 @@ public partial class WorkspaceView : UserControl
     private void OnRevealRowRequested(WorkspaceTreeRow row)
     {
         var rows = _rows;
-        if (rows is not null && rows.Items.Contains(row))
+        if (rows is null || !rows.Items.Contains(row))
         {
-            rows.ScrollIntoView(row);
-            CenterRevealedRow(rows, row);
+            return;
         }
+
+        // 目标行已完整可见:不改滚动偏移,也不触发居中重排(点击文件/切换标签时树保持原位)。
+        if (IsRowFullyVisible(rows, row))
+        {
+            return;
+        }
+
+        rows.ScrollIntoView(row);
+        CenterRevealedRow(rows, row);
+    }
+
+    internal static bool IsRowFullyVisible(ListBox rows, object row)
+    {
+        if (rows.ItemContainerGenerator.ContainerFromItem(row) is not FrameworkElement { ActualHeight: > 0 } container
+            || FindScrollViewer(rows) is not { } scroll
+            || scroll.ViewportHeight <= 0)
+        {
+            return false;
+        }
+
+        var top = container.TranslatePoint(new Point(0, 0), scroll).Y;
+        return top >= -0.5 && top + container.ActualHeight <= scroll.ViewportHeight + 0.5;
     }
 
     /// <summary>把已实现的目标行容器修正到树视口垂直居中(点击跳转:目标显示在屏幕中间)。
@@ -208,19 +232,135 @@ public partial class WorkspaceView : UserControl
         return null;
     }
 
-    private void WorkspaceRows_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    /// <summary>单击已选中的文件行时补开一次预览:ListBox 的 SelectedItem 未变化不会触发
+    /// 选中回调,该行此前打开的预览若已被替换/关闭,单击否则不会有任何响应。按下记录候选,
+    /// 释放仍命中同一行才补发(与源代码管理更改行一致)。</summary>
+    private void WorkspaceRows_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (DataContext is WorkspaceViewModel viewModel)
+        _fileReopenCandidate = null;
+        _fileReopenList = null;
+        if (sender is not ListBox list
+            || Keyboard.Modifiers != ModifierKeys.None
+            || e.OriginalSource is not DependencyObject source
+            || FindAncestor<Button>(source) is not null
+            || FindAncestor<ListBoxItem>(source) is not { IsSelected: true, DataContext: WorkspaceFileRow row } container
+            || ItemsControl.ItemsControlFromItemContainer(container) != list
+            || !ReferenceEquals(list.SelectedItem, row))
         {
-            viewModel.AreTreeGuidesVisible = true;
+            return;
+        }
+
+        _fileReopenCandidate = row;
+        _fileReopenList = list;
+    }
+
+    private void WorkspaceRows_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var candidate = _fileReopenCandidate;
+        var candidateList = _fileReopenList;
+        _fileReopenCandidate = null;
+        _fileReopenList = null;
+        if (candidate is null
+            || sender is not ListBox list
+            || list != candidateList
+            || e.OriginalSource is not DependencyObject source
+            || FindAncestor<ListBoxItem>(source)?.DataContext is not WorkspaceFileRow released
+            || !ReferenceEquals(candidate, released)
+            || DataContext is not WorkspaceViewModel viewModel
+            || !viewModel.OpenTreeFileCommand.CanExecute(candidate))
+        {
+            return;
+        }
+
+        viewModel.OpenTreeFileCommand.Execute(candidate);
+    }
+
+    /// <summary>祖先查找:鼠标事件的 OriginalSource 可能是 Run 等内容元素,不能直接走 VisualTreeHelper。</summary>
+    private static T? FindAncestor<T>(DependencyObject node) where T : DependencyObject
+    {
+        while (node is not null)
+        {
+            if (node is T match)
+            {
+                return match;
+            }
+
+            node = node switch
+            {
+                FrameworkContentElement content => content.Parent ?? ContentOperations.GetParent(content),
+                ContentElement content => ContentOperations.GetParent(content),
+                Visual or System.Windows.Media.Media3D.Visual3D =>
+                    VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node),
+                _ => LogicalTreeHelper.GetParent(node),
+            };
+        }
+
+        return null;
+    }
+
+    /// <summary>资源管理器键盘操作(VS Code 语义):
+    /// <list type="bullet">
+    /// <item>Enter:文件打开为常驻标签;文件夹展开/折叠;</item>
+    /// <item>→:展开当前文件夹;←:折叠当前文件夹。</item>
+    /// </list>
+    /// 文件夹行在选中后会清空选区(单击文件夹只切换展开,不打开文件),因此目标行优先取
+    /// 焦点所在的列表项,再回退到选中项。焦点在行内操作按钮上时不接管 Enter,让按钮自己响应。</summary>
+    private void WorkspaceRows_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (DataContext is not WorkspaceViewModel viewModel || sender is not ListBox list
+            || Keyboard.Modifiers != ModifierKeys.None)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Enter && Keyboard.FocusedElement is Button)
+        {
+            return;
+        }
+
+        var row = RowUnderFocus(list);
+        if (row is null)
+        {
+            return;
+        }
+
+        if (row is WorkspaceFileRow file && e.Key == Key.Enter)
+        {
+            if (viewModel.OpenTreeFilePermanentCommand.CanExecute(file))
+            {
+                viewModel.OpenTreeFilePermanentCommand.Execute(file);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (row is not WorkspaceFolderRow folder)
+        {
+            return;
+        }
+
+        var shouldToggle = e.Key == Key.Enter
+            || e.Key == Key.Right && !folder.IsExpanded
+            || e.Key == Key.Left && folder.IsExpanded;
+        if (shouldToggle && viewModel.ToggleTreeFolderCommand.CanExecute(folder))
+        {
+            viewModel.ToggleTreeFolderCommand.Execute(folder);
+            e.Handled = true;
         }
     }
 
-    private void WorkspaceRows_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    private static WorkspaceTreeRow? RowUnderFocus(ListBox list)
     {
-        if (DataContext is WorkspaceViewModel viewModel)
+        if (list.SelectedItem is WorkspaceTreeRow selected)
         {
-            viewModel.AreTreeGuidesVisible = false;
+            return selected;
         }
+
+        var focused = Keyboard.FocusedElement as DependencyObject;
+        return focused is null
+            ? null
+            : (ItemsControl.ContainerFromElement(list, focused) as ListBoxItem)?.DataContext as WorkspaceTreeRow;
     }
+
 }

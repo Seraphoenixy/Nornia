@@ -128,7 +128,8 @@ public sealed class CodeFileTypeRegistry : ICodeFileTypeRegistry
             ["log"] = Type("log", "日志", string.Empty, CodeOutlineKind.None, Gray, "LOG"),
 
             // Systems languages (c/c++/go = teal; java/kotlin/rust/ruby = red)
-            ["py"] = Type("python", "Python", "Python", CodeOutlineKind.Indentation, Green, "PY"),
+            ["py"] = Type("python", "Python", "Python", CodeOutlineKind.Python, Green, "PY"),
+            ["pyw"] = Type("python", "Python", "Python", CodeOutlineKind.Python, Green, "PY"),
             ["java"] = Type("java", "Java", "Java", CodeOutlineKind.Brace, Red, "JAVA"),
             ["kt"] = Type("kotlin", "Kotlin", string.Empty, CodeOutlineKind.None, Red, "KT"),
             ["kts"] = Type("kotlin", "Kotlin", string.Empty, CodeOutlineKind.None, Red, "KT"),

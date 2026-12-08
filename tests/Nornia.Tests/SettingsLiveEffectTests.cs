@@ -248,6 +248,36 @@ public sealed class SettingsLiveEffectTests : IDisposable
         Assert.DoesNotContain(workspace.WorkspaceTreeRows, row => row is WorkspaceFolderRow { DisplayName: "src / nested" });
     }
 
+    [Fact]
+    public async Task ExplorerTreeGuidesChange_DoesNotReconcileOrRebuildTheTree()
+    {
+        var root = Path.Combine(_tempDir, "proj");
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        File.WriteAllText(Path.Combine(root, "src", "A.cs"), "x");
+        var (workspace, settings) = CreateWorkspace();
+        await workspace.ActivateAsync();
+        await WaitUntilAsync(() => workspace.AreTreeGuidesVisible, "树状线设置未应用");
+        await workspace.OpenWorkspaceAsync(root);
+        var src = workspace.RootNodes[0].Children.Single(node => node.Name == "src");
+        await workspace.ToggleTreeFolderCommand.ExecuteAsync(
+            workspace.WorkspaceTreeRows.OfType<WorkspaceFolderRow>().Single(row => row.Node.Name == "src"));
+        Assert.Contains(workspace.WorkspaceTreeRows, row => row.Node.Name == "A.cs");
+        var rowsBefore = workspace.TreeRowsSnapshot();
+        var syncsBefore = workspace.FullSyncCount;
+
+        await SetAsync(settings, BuiltInSettingsCatalog.ExplorerTreeGuides, false);
+        await WaitUntilAsync(() => !workspace.AreTreeGuidesVisible, "树状线开关未生效");
+
+        // 参考线只影响绘制,不得触发目录重扫或行投影重建。
+        Assert.Equal(syncsBefore, workspace.FullSyncCount);
+        Assert.Equal(rowsBefore.Length, workspace.WorkspaceTreeRows.Count);
+        for (var index = 0; index < rowsBefore.Length; index++)
+        {
+            Assert.Same(rowsBefore[index], workspace.WorkspaceTreeRows[index]);
+        }
+        Assert.True(src.IsExpanded);
+    }
+
     // ===== Git:自动刷新开关实时附加/解除仓库监视器 =====
 
     [Fact]

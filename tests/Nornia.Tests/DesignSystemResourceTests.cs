@@ -255,35 +255,29 @@ public sealed class DesignSystemResourceTests
         var code = ReadSource("src/Nornia.Desktop/Views/DiffDocumentView.xaml.cs");
         Assert.Contains("GitDiffLineKind.Added => _addedNumberBrush", code);
         Assert.Contains("GitDiffLineKind.Removed => _removedNumberBrush", code);
-        Assert.Contains("_addedNumberBrush = _owner.Brush(\"SuccessBrush\")", code);
-        Assert.Contains("_removedNumberBrush = _owner.Brush(\"ScmDeletedBrush\")", code);
-        Assert.Contains("var signWidth = numberWidth + 18", code);
+        Assert.Contains("_addedNumberBrush = Brush(\"DiffAddedTextBrush\")", code);
+        Assert.Contains("_removedNumberBrush = Brush(\"DiffRemovedTextBrush\")", code);
+        Assert.Contains("var signWidth = charWidth + 18", code);
     }
 
     [Fact]
     public void DiffIntralineHighlight_UsesExactFillWithoutOutline()
     {
         var code = ReadSource("src/Nornia.Desktop/Views/DiffDocumentView.xaml.cs");
-        Assert.Contains("DiffIntralineBackgroundRenderer", code);
-        Assert.Contains("BackgroundGeometryBuilder.GetRectsForSegment", code);
-        Assert.Contains("geometryBuilder.AddRectangle(textView, rect)", code);
-        Assert.DoesNotContain("Inflate(1, 1)", code);
-        Assert.Contains("drawingContext.DrawGeometry(fill, null, geometry)", code);
-        Assert.DoesNotContain("BorderThickness = 1", code);
-        Assert.DoesNotContain("new Pen(", code);
+        var viewport = ReadSource("src/Nornia.Desktop/Views/Controls/ReadOnlyCodeViewport.cs");
+        Assert.Contains("SetCustomHighlights", code);
+        Assert.Contains("DiffAddedIntralineBrush", code);
+        Assert.Contains("DrawSubLineRangeHighlight", viewport);
+        Assert.DoesNotContain("Inflate(1, 1)", viewport);
     }
 
     [Fact]
     public void DiffEditors_DoNotAddSelectionPadding()
     {
         var diff = ReadSource("src/Nornia.Desktop/Views/DiffDocumentView.xaml");
-        Assert.Equal(3, Regex.Matches(diff, "<av:TextEditor ").Count);
-        Assert.Equal(3, Regex.Matches(diff, "Padding=\"0\"").Count);
+        Assert.Equal(3, Regex.Matches(diff, "<controls:ReadOnlyCodeViewport ").Count);
+        Assert.DoesNotContain("av:TextEditor", diff);
         Assert.DoesNotContain("Padding=\"8,4,8,4\"", diff);
-
-        var code = ReadSource("src/Nornia.Desktop/Views/DiffDocumentView.xaml.cs");
-        Assert.Contains("editor.TextArea.SelectionBorder = null", code);
-        Assert.Contains("editor.TextArea.SelectionCornerRadius = 0", code);
     }
 
     [Fact]
@@ -358,16 +352,11 @@ public sealed class DesignSystemResourceTests
     [Fact]
     public void TextEditorImplicitStyle_SetsSharpTextRenderingAndPadding()
     {
-        // 代码源视图与 Diff 视图的全部 TextEditor 共用隐式样式:Display 格式化 + ClearType
-        // 渲染消除像素模糊、UseLayoutRounding 对齐物理像素、Padding 给代码区呼吸空间;
-        // 等宽字体令牌主推 Cascadia Code(Win11 内建连字),兜底 Consolas。
         var app = ReadSource("src/Nornia.Desktop/App.xaml");
+        var viewport = ReadSource("src/Nornia.Desktop/Views/Controls/ReadOnlyCodeViewport.cs");
         Assert.Contains("<FontFamily x:Key=\"MonoFontFamily\">Cascadia Code", app);
-        Assert.Contains("<Style TargetType=\"av:TextEditor\">", app);
-        Assert.Contains("Property=\"TextOptions.TextFormattingMode\" Value=\"Display\"", app);
-        Assert.Contains("Property=\"TextOptions.TextRenderingMode\" Value=\"ClearType\"", app);
-        Assert.Contains("Property=\"UseLayoutRounding\" Value=\"True\"", app);
-        Assert.Contains("Property=\"Padding\" Value=\"4,2,4,2\"", app);
+        Assert.DoesNotContain("av:TextEditor", app);
+        Assert.Contains("TextFormattingMode.Display", viewport);
     }
 
     [Fact]
@@ -378,16 +367,11 @@ public sealed class DesignSystemResourceTests
         var source = ReadSource("src/Nornia.Desktop/Views/DiffDocumentView.xaml.cs");
         Assert.Contains("CodePresentationService.Instance", source);
         Assert.Contains("CodeFileTypeRegistry.Instance.FromPath", source);
-        Assert.Contains("CodeTokenColorizer", source);
-        Assert.Contains("SetSnapshot", source);
-        Assert.Contains("LineTransformers.Add", source);
-        Assert.Contains("DiffMetaLineTransformer", source);
+        Assert.Contains("SetPresentationSnapshot", source);
         Assert.Contains("DiffHighlightProjection", source);
-        Assert.Contains("ApplyHighlightingTheme();", source);
-        // 不再挂 AvalonEdit 内置定义(避免“默认上色 → 文本高亮”闪变);只由 colorizer 行索引上色。
-        Assert.Contains("SetSnapshotByLine", source);
-        Assert.Contains("SyntaxHighlighting = null", source);
-        Assert.DoesNotContain("ApplyDefinitionTheme", source);
+        Assert.Contains("LineForegroundOverrideProvider", source);
+        Assert.Contains("CodeFileType.PlainText()", source);
+        Assert.DoesNotContain("AvalonEdit", source);
     }
 
     [Fact]
@@ -400,14 +384,13 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("DiffHunkActionButtonStyle", view);
         Assert.Contains("Orientation=\"Vertical\"", view);
         Assert.Contains("HunkActionGutterWidth", code);
-        Assert.Contains("gutterLeft", code);
+        Assert.Contains("Canvas.SetLeft(bar", code);
         Assert.Contains("Content=\"{StaticResource CodiconAdd}\"", view);
         Assert.Contains("Content=\"{StaticResource CodiconRemove}\"", view);
         Assert.Contains("Content=\"{StaticResource CodiconDiscard}\"", view);
         Assert.Contains("暂存当前 Diff 块", view);
         Assert.Contains("还原当前 Diff 块", view);
         Assert.Contains("OnDiffContextMenuOpening", code);
-        Assert.Contains("HunkIndexAtDisplayLine", code);
         Assert.Contains("FindHunkAnchorLine", code);
         Assert.Contains("ApplyHunkBlockAsync", code);
         Assert.Contains("TryResolveHunkBlock", code);
@@ -1089,6 +1072,8 @@ public sealed class DesignSystemResourceTests
 
         // 主状态栏消费选中标签的文档状态(位置文本由标签承载,语言命令走 EditorAreaViewModel)。
         Assert.Contains("Workbench.SelectedEditorTab.EditorTab.CaretPositionText", main);
+        // 光标位置段可点击打开“转到行 / 列”(VS Code 状态栏行为)。
+        Assert.Contains("Commands[workbench.action.gotoLine]", main);
         Assert.Contains("DocumentTabVisibilityConverter", main);
         Assert.Contains("Workbench.Editor.OpenLanguagePickerCommand", main);
         Assert.Contains("DiffLines.Count, Mode=OneWay", main);
@@ -1119,6 +1104,19 @@ public sealed class DesignSystemResourceTests
     }
 
     [Fact]
+    public void TitleBarCommandCenter_ShrinksWithItsSlotAndPaletteMirrorsIt()
+    {
+        // 固定 620px 宽在窄窗口(title-bar 中间槽小于该值)会压住菜单与窗口按钮;
+        // 命令中心改为在槽内拉伸并以上限封顶,命令面板宽度跟随按钮实际宽度。
+        var main = ReadSource("src/Nornia.Desktop/Views/MainWindow.xaml");
+        var style = StyleBlock(main, "x:Key=\"TitleBarCommandCenterButton\"");
+        Assert.Contains("MaxWidth", style);
+        Assert.Contains("MinWidth", style);
+        Assert.DoesNotContain("Setter Property=\"Width\"", style);
+        Assert.Contains("MaxWidth=\"{Binding ActualWidth, ElementName=CommandCenterButton}\"", main);
+    }
+
+    [Fact]
     public void WorkspaceTreeTemplate_HasRowAndExpanderInteractionStates()
     {
         var text = ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml");
@@ -1130,6 +1128,21 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("WorkspaceFolderRowTemplate", text);
         Assert.Contains("SidebarTreeGuideLayer", text);
         Assert.DoesNotContain("WorkspaceGuideTemplate", text);
+    }
+
+    [Fact]
+    public void ExplorerTree_HandlesKeyboardActivationAndFolderExpandCollapse()
+    {
+        // Enter 打开文件/切换文件夹,←/→ 折叠/展开;文件夹行选中会被清空,目标行按焦点回退。
+        var view = ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml");
+        var code = ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml.cs");
+        Assert.Contains("PreviewKeyDown=\"WorkspaceRows_PreviewKeyDown\"", view);
+        Assert.Contains("OpenTreeFilePermanentCommand", code);
+        Assert.Contains("ToggleTreeFolderCommand", code);
+        Assert.Contains("Key.Enter", code);
+        Assert.Contains("Key.Right", code);
+        Assert.Contains("Key.Left", code);
+        Assert.Contains("RowUnderFocus", code);
     }
 
     [Fact]
@@ -1224,6 +1237,23 @@ public sealed class DesignSystemResourceTests
     }
 
     [Fact]
+    public void GitSidebarLists_TruncateLongTextWithoutHorizontalScrolling()
+    {
+        // 长贮藏消息与提交主题在窄侧栏内以省略号截断;列表出现横向滚动会把行内操作按钮
+        // 推出可视区。贮藏行使用星号列约束消息宽度(水平 StackPanel 不会截断子元素)。
+        var view = ReadSource("src/Nornia.Desktop/Views/GitView.xaml");
+        var stashStart = view.IndexOf("ItemsSource=\"{Binding Stashes}\"", StringComparison.Ordinal);
+        var historyStart = view.IndexOf("ItemsSource=\"{Binding FileHistoryCommits}\"", StringComparison.Ordinal);
+        Assert.True(stashStart > 0 && historyStart > stashStart);
+
+        var stash = view[stashStart..view.IndexOf("</ListBox>", stashStart, StringComparison.Ordinal)];
+        var history = view[historyStart..view.IndexOf("</ListBox>", historyStart, StringComparison.Ordinal)];
+        Assert.Contains("ScrollViewer.HorizontalScrollBarVisibility=\"Disabled\"", stash);
+        Assert.Contains("ScrollViewer.HorizontalScrollBarVisibility=\"Disabled\"", history);
+        Assert.Contains("TextTrimming=\"CharacterEllipsis\"", stash);
+    }
+
+    [Fact]
     public void GitFlatChangeRows_PlaceDirectoryImmediatelyAfterFileName()
     {
         var view = ReadSource("src/Nornia.Desktop/Views/GitView.xaml");
@@ -1237,6 +1267,114 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("BasedOn=\"{StaticResource ScmFileNameTextStyle}\"", flatText);
         Assert.Contains("Foreground=\"{DynamicResource MutedTextBrush}\"", flatText);
         Assert.Equal(4, Regex.Matches(flatText, "<Run Text=\"\\{Binding Mode=OneWay,").Count);
+    }
+
+    [Fact]
+    public void SearchInputs_DoNotUseToolTipsThatCoverAdjacentButtons()
+    {
+        // 输入框 ToolTip 会弹在其下方,盖住紧邻的按钮行/列表并拦截点击;
+        // 提示改为输入框水印或按钮自身的 ToolTip。
+        var filePreview = ReadSource("src/Nornia.Desktop/Views/FilePreviewView.xaml");
+        var diff = ReadSource("src/Nornia.Desktop/Views/DiffDocumentView.xaml");
+        var search = ReadSource("src/Nornia.Desktop/Views/SearchSidebarView.xaml");
+        var settingsSidebar = ReadSource("src/Nornia.Desktop/Views/SettingsSidebarView.xaml");
+
+        Assert.DoesNotContain("ToolTip=\"查找（Enter 下一个", filePreview);
+        Assert.DoesNotContain("ToolTip=\"在 Diff 文本中查找", diff);
+        Assert.Contains("Text=\"查找（Enter 下一个 · Esc 关闭）\"", filePreview);
+        Assert.Contains("Text=\"在 Diff 文本中查找（Enter 下一个 · Esc 关闭）\"", diff);
+        Assert.DoesNotContain("Alt+C 大小写 · Alt+W 全词", search);
+        Assert.DoesNotContain("ToolTip=\"搜索标题、设置 ID", settingsSidebar);
+        Assert.DoesNotContain("ToolTip=\"筛选符号\"", filePreview);
+        Assert.DoesNotContain("ToolTip=\"{loc:StringLoc Key=Search_Include}\"", search);
+        Assert.DoesNotContain("ToolTip=\"{loc:StringLoc Key=Search_Exclude}\"", search);
+
+        Assert.Contains("搜索（↓ 进入结果 · Alt+C/W/R 选项）", search);
+        Assert.Contains("例如 **/*.cs", search);
+
+        // 选项按钮的说明改为可见文字/AutomationProperties.Name;ToolTip 弹层会盖住下方输入框与列表。
+        foreach (var text in new[] { search, filePreview, diff })
+        {
+            Assert.DoesNotMatch(new Regex("<CheckBox[^>]*ToolTip="), text);
+        }
+
+        // 结果列表本身不挂提示 ToolTip(弹层覆盖行并拦截点击);键盘提示移到结果摘要行。
+        var resultsStart = search.IndexOf("<ListBox ItemsSource=\"{Binding Rows}\"", StringComparison.Ordinal);
+        Assert.True(resultsStart >= 0);
+        var resultsTagEnd = search.IndexOf('>', resultsStart);
+        Assert.DoesNotContain("ToolTip=", search[resultsStart..resultsTagEnd]);
+        Assert.Contains("ToolTip=\"Enter 打开预览", search);
+        Assert.Contains("上一个匹配（Shift+Enter / Shift+F3）", filePreview);
+        Assert.Contains("上一个匹配（Shift+Enter / Shift+F3）", diff);
+    }
+
+    [Fact]
+    public void FilterInputs_DoNotUseToolTipsThatCoverAdjacentContent()
+    {
+        // 输入/选择控件的 ToolTip 弹在下方,会盖住筛选结果、操作行或列表并拦截点击;
+        // 提示改由水印、可见文字与 AutomationProperties.Name 表达。
+        var viewRoot = Path.Combine(RepoRoot, "src/Nornia.Desktop/Views");
+        var views = Directory.EnumerateFiles(viewRoot, "*.xaml", SearchOption.AllDirectories).ToArray();
+        Assert.True(views.Length >= 20, $"只枚举到 {views.Length} 个视图 XAML,守卫可能空转。");
+        foreach (var path in views)
+        {
+            var text = ReadCachedFile(path);
+            Assert.DoesNotMatch(
+                new Regex("<(TextBox|ComboBox|CheckBox|ListBox|ListView|TreeView|DataGrid)[^>]*ToolTip="),
+                text);
+        }
+
+        var projects = ReadSource("src/Nornia.Desktop/Views/ProjectsView.xaml");
+        Assert.Contains("Text=\"项目目录路径\"", projects);
+        var tools = ReadSource("src/Nornia.Desktop/Views/ToolsView.xaml");
+        Assert.Contains("Text=\"按名称或版本筛选\"", tools);
+        Assert.Contains("Text=\"扩展依赖名称\"", tools);
+        var packages = ReadSource("src/Nornia.Desktop/Views/PackagesView.xaml");
+        Assert.Contains("Text=\"按名称或 Package ID 筛选\"", packages);
+
+        // 行内路径提示改为落在右侧,避免盖住下一行的操作按钮与点击区域。
+        Assert.Contains("ToolTipService.Placement=\"Right\"", ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml"));
+        Assert.Contains("ToolTipService.Placement=\"Right\"", ReadSource("src/Nornia.Desktop/Views/SearchSidebarView.xaml"));
+        Assert.Contains("ToolTipService.Placement=\"Right\"", ReadSource("src/Nornia.Desktop/Views/GitView.xaml"));
+        Assert.Contains("ToolTipService.Placement=\"Right\"", ReadSource("src/Nornia.Desktop/Views/Controls/FileChangeStatusIndicator.xaml"));
+    }
+
+    [Fact]
+    public void Notifications_AreDockedInsideEditorAreaInsteadOfCoveringTheTabStrip()
+    {
+        // 通知层原本挂在标题栏下方的右上角,会覆盖标签条右端与「⋯」溢出按钮并拦截点击;
+        // 现在只保留编辑器区内右下角一处。
+        var main = ReadSource("src/Nornia.Desktop/Views/MainWindow.xaml");
+        Assert.Single(Regex.Matches(main, "ItemsSource=\"\\{Binding Notifications\\}\"").Cast<Match>());
+
+        var start = main.IndexOf("ItemsSource=\"{Binding Notifications}\"", StringComparison.Ordinal);
+        var tagStart = main.LastIndexOf('<', start);
+        var tagEnd = main.IndexOf('>', start);
+        var tag = main[tagStart..tagEnd];
+        Assert.Contains("VerticalAlignment=\"Bottom\"", tag);
+        Assert.DoesNotContain("RowSpan", tag);
+
+        var editorHost = main.IndexOf("x:Name=\"EditorPanelHost\"", StringComparison.Ordinal);
+        Assert.True(editorHost >= 0 && editorHost < start);
+        Assert.DoesNotContain("Grid.RowSpan=\"3\" ItemsSource=\"{Binding Notifications}\"", main);
+    }
+
+    [Fact]
+    public void ExplorerTree_ReopensPreviewWhenTheSelectedFileRowIsClickedAgain()
+    {
+        // 单击已选中的文件行时 SelectedItem 不变;预览已被替换/关闭后,再次单击必须重新打开。
+        var view = ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml");
+        var code = ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml.cs");
+        Assert.Contains("PreviewMouseLeftButtonDown=\"WorkspaceRows_PreviewMouseLeftButtonDown\"", view);
+        Assert.Contains("PreviewMouseLeftButtonUp=\"WorkspaceRows_PreviewMouseLeftButtonUp\"", view);
+        Assert.Contains("_fileReopenCandidate", code);
+        Assert.Contains("DataContext: WorkspaceFileRow row", code);
+        Assert.Contains("OpenTreeFileCommand.Execute(candidate)", code);
+        // 鼠标进出树不再切换参考线可见性(会让全部可见行重绘);参考线只跟设置。
+        Assert.DoesNotContain("MouseEnter=", view);
+        Assert.DoesNotContain("AreTreeGuidesVisible", code);
+        // reveal 只在目标行不可见时滚动,可见行保持原位。
+        Assert.Contains("IsRowFullyVisible", code);
     }
 
     [Fact]
@@ -1257,6 +1395,21 @@ public sealed class DesignSystemResourceTests
     }
 
     [Fact]
+    public void GitTreeChangeRows_ReopenDiffWhenTheSelectedRowIsClickedAgain()
+    {
+        var view = ReadSource("src/Nornia.Desktop/Views/GitView.xaml");
+        var code = ReadSource("src/Nornia.Desktop/Views/GitView.xaml.cs");
+
+        // 树状布局的已暂存 / 未暂存两个列表都必须具备与平铺列表相同的补偿:
+        // 已选中的文件行再次单击时补发一次打开预览请求。
+        Assert.Equal(2, CountOccurrences(view, "PreviewMouseLeftButtonDown=\"TreeChangeList_PreviewMouseLeftButtonDown\""));
+        Assert.Equal(2, CountOccurrences(view, "PreviewMouseLeftButtonUp=\"TreeChangeList_PreviewMouseLeftButtonUp\""));
+        Assert.Contains("_treeChangeReopenCandidate", code);
+        Assert.Contains("DataContext: ScmFileNode node", code);
+        Assert.Contains("OpenChangeDiffCommand.Execute(change)", code);
+    }
+
+    [Fact]
     public void SearchRows_UseSingleLineLocationColumnAndPathToolTip()
     {
         var view = ReadSource("src/Nornia.Desktop/Views/SearchSidebarView.xaml");
@@ -1274,7 +1427,8 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("SidebarFileTypeBadge", view);
         Assert.Contains("SidebarTreeGuideLayer", view);
         Assert.Contains("AncestorGuideLefts", view);
-        Assert.Contains("<Grid MinWidth=\"0\" MinHeight=\"{DynamicResource SizeRowSm}\" Margin=\"0,0,8,0\" ToolTip=\"{Binding ToolTipText}\">", view);
+        Assert.Contains("<Grid MinWidth=\"0\" MinHeight=\"{DynamicResource SizeRowSm}\" Margin=\"0,0,8,0\" ToolTip=\"{Binding ToolTipText}\"", view);
+        Assert.Contains("ToolTipService.Placement=\"Right\"", view);
         Assert.DoesNotContain("{Binding Detail}", view);
         // 引导线层改为纯代码元素(单元素 OnRender),TreeGuideBrush 令牌断言移到代码文件。
         Assert.Contains("TreeGuideBrush", ReadSource("src/Nornia.Desktop/Views/Controls/SidebarTreeGuideLayer.xaml.cs"));
@@ -1282,6 +1436,27 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("$\"{Match.Line}:{Match.Column}\"", model);
         Assert.Contains("public string ToolTipText =>", model);
         Assert.DoesNotContain("{RelativePath} · 第 {Match.Line} 行", model);
+    }
+
+    [Fact]
+    public void SearchRows_ToggleContainersOnSingleClickLikeTheOtherTrees()
+    {
+        // 三棵侧栏树(资源管理器/源代码管理/搜索结果)的容器行单击都必须切换展开状态:
+        // 资源管理器文件夹行走 SidebarRowChrome.RowCommand,源代码管理文件夹行走行体的
+        // MouseLeftButtonUp,搜索结果行也走 RowCommand → ToggleNodeCommand。
+        var search = ReadSource("src/Nornia.Desktop/Views/SearchSidebarView.xaml");
+        var workspace = ReadSource("src/Nornia.Desktop/Views/WorkspaceView.xaml");
+        var git = ReadSource("src/Nornia.Desktop/Views/GitView.xaml");
+        var gitCode = ReadSource("src/Nornia.Desktop/Views/GitView.xaml.cs");
+
+        Assert.Contains("RowCommand=\"{Binding DataContext.ToggleTreeFolderCommand", workspace);
+        Assert.Contains("MouseLeftButtonUp=\"FolderRow_MouseLeftButtonUp\"", git);
+        Assert.Contains("ToggleFolderCommand.Execute(folder)", gitCode);
+        Assert.Contains("RowCommand=\"{Binding DataContext.ToggleNodeCommand", search);
+        Assert.Contains("RowCommandParameter=\"{Binding}\"", search);
+        // 匹配行先由列表预览处理器打开预览(单击)/固定打开(双击),行体切换不得截走这次点击。
+        Assert.Contains("PreviewMouseLeftButtonUp=\"SearchRows_PreviewMouseLeftButtonUp\"", search);
+        Assert.Contains("e.ClickCount > 1", ReadSource("src/Nornia.Desktop/Views/SearchSidebarView.xaml.cs"));
     }
 
     [Fact]
@@ -1392,8 +1567,7 @@ public sealed class DesignSystemResourceTests
         Assert.DoesNotContain("DataType=\"{x:Type vm:FilePreviewTab}\"", editorArea);
         Assert.Contains("<views:FilePreviewView", editorArea);
         Assert.Contains("<views:CodeDocumentView", preview);
-        Assert.Contains("IsReadOnly=\"True\"", document);
-        Assert.Contains("ShowLineNumbers=\"True\"", document);
+        Assert.Contains("<controls:ReadOnlyCodeViewport", document);
         // the viewer is fed from the preview model (not hard-coded content)
         Assert.Contains("SourceText=\"{Binding Content}\"", preview);
         Assert.Contains("HighlightingName=\"{Binding FileType.HighlightingName}\"", preview);
@@ -1420,14 +1594,14 @@ public sealed class DesignSystemResourceTests
         var lang = ReadSource("src/Nornia.Desktop/Code/LanguagePresentation.cs");
         var tabModel = EditorViewModelSources();
         var view = ReadSource("src/Nornia.Desktop/Views/CodeDocumentView.xaml.cs");
+        var viewport = ReadSource("src/Nornia.Desktop/Views/Controls/ReadOnlyCodeViewport.cs");
 
-        // 闪帧修复:grammar 每 scope 进程级只编译一次(存储);分词推进到首屏行数时先发布部分
-        // 快照(IsComplete=false),让首屏 1~2 帧内拿到最终配色;内置兜底只在完整快照到达后关闭。
         Assert.Contains("class TextMateGrammarStore", lang);
         Assert.Contains("FirstBatchLines", lang);
         Assert.Contains("IsComplete", lang);
         Assert.Contains("onFirstBatch", tabModel);
-        Assert.Contains("UpdateHighlightingFallback", view);
+        Assert.Contains("SetPresentationSnapshot", view);
+        Assert.Contains("EnsureViewportTokenized", viewport);
     }
 
     [Fact]
@@ -1446,7 +1620,7 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("SetSearchMatches", documentCode);
         Assert.Contains("JumpToLine", documentCode);
         // Global list/tab shortcuts leave the code area alone (focus isolation).
-        Assert.Contains("ICSharpCode.AvalonEdit.Editing.TextArea", mainWindow);
+        Assert.Contains("ReadOnlyCodeViewport", mainWindow);
         Assert.Contains("FindAncestor<CodeDocumentView>", mainWindow);
         Assert.Contains("FindAncestor<DiffDocumentView>", mainWindow);
         Assert.Contains("FrameworkContentElement content =>", mainWindow);
@@ -1485,6 +1659,9 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("x:Name=\"OutlineColumn\" Width=\"0\"", preview);
         Assert.Contains("OutlineFilterText", preview);
         Assert.Contains("JumpToOutlineCommand", preview);
+        // The outline tree must never scroll sideways: long names trim instead, so clicking or
+        // focusing a node cannot shift the panel horizontally.
+        Assert.Contains("ScrollViewer.HorizontalScrollBarVisibility=\"Disabled\"", preview);
         Assert.Contains("OutlineIndentConverter", app);
         var previewCode = ReadSource("src/Nornia.Desktop/Views/FilePreviewView.xaml.cs");
         Assert.Contains("Math.Clamp(_outlineWidth, 190, 320)", previewCode);
@@ -1512,11 +1689,10 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("GoToNextChangeCommand", diffView);
         Assert.Contains("CopyAllDiffLinesCommand", diffView);
         Assert.Contains("ToggleDiffModeCommand", diffView);
-        // real editors for both layouts + the row-aligned side-by-side synchronization
-        Assert.Contains("av:TextEditor x:Name=\"InlineEditor\"", diffView);
-        Assert.Contains("av:TextEditor x:Name=\"OldEditor\"", diffView);
-        Assert.Contains("av:TextEditor x:Name=\"NewEditor\"", diffView);
-        Assert.Contains("HookScrollSync(this, new RoutedEventArgs())", diffCode);
+        // real viewports for both layouts + the row-aligned side-by-side synchronization
+        Assert.Contains("controls:ReadOnlyCodeViewport x:Name=\"InlineEditor\"", diffView);
+        Assert.Contains("controls:ReadOnlyCodeViewport x:Name=\"OldEditor\"", diffView);
+        Assert.Contains("controls:ReadOnlyCodeViewport x:Name=\"NewEditor\"", diffView);
         Assert.Contains("ScrollChanged", diffCode);
         Assert.Contains("_hasExpectedSideOffsets", diffCode);
         Assert.Contains("ScrollToHorizontalOffset", diffCode);
@@ -1525,29 +1701,27 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("ExtentHeight - source.ViewportHeight", diffCode);
         Assert.Contains("ScheduleInitialSideScrollSync", diffCode);
         Assert.Contains("DispatcherPriority.Render", diffCode);
-        Assert.Contains("SynchronizeSideEditors(_oldScroll)", diffCode);
+        Assert.Contains("SynchronizeSideEditors(OldEditor)", diffCode);
         Assert.Contains("BlockAtIndex", diffCode);
         // diff editors render at the persisted reading font size (aligned with the code preview,
         // independent of the global UI font scale)
         var tabModel = EditorViewModelSources();
         Assert.Contains("EditorFontSize = options.FontSize > 0 ? options.FontSize : 14", tabModel);
-        Assert.Equal(3, diffView.Split("FontSize=\"{Binding EditorFontSize}\"").Length - 1);
+        Assert.Contains("UpdateEditorFonts", diffCode);
     }
 
     [Fact]
-    public void CodeWorkbench_UsesAvalonEditAndExposesVsCodeStyleTabState()
+    public void CodeWorkbench_UsesCustomViewportAndExposesVsCodeStyleTabState()
     {
         var project = ReadSource("src/Nornia.Desktop/Nornia.Desktop.csproj");
-        var app = ReadSource("src/Nornia.Desktop/App.xaml");
         var tabs = ReadSource("src/Nornia.Desktop/Views/EditorGroupView.xaml");
         var unifiedTabs = ReadSource("src/Nornia.Desktop/Views/EditorGroupsView.xaml");
         var codeReader = ReadSource("src/Nornia.Desktop/Views/CodeDocumentView.xaml.cs");
         var tabModel = ReadSource("src/Nornia.Desktop/ViewModels/WorkbenchTabViewModel.cs");
         var editorModel = EditorViewModelSources();
 
-        Assert.Contains("PackageReference Include=\"AvalonEdit\" Version=\"6.3.1.120\"", project);
+        Assert.DoesNotContain("AvalonEdit", project);
         Assert.DoesNotContain("ActiproSoftware", project);
-        Assert.Contains("av:TextEditor", app);
         Assert.Contains("FrameworkPropertyMetadata(14.0", codeReader);
         Assert.Contains("public CodeFileType? FileType", tabModel);
         Assert.Contains("TabStatusMarker", editorModel);
@@ -1597,18 +1771,13 @@ public sealed class DesignSystemResourceTests
     public void CodeWorkbench_FoldingAndViewStateAreWired()
     {
         var code = ReadSource("src/Nornia.Desktop/Views/CodeDocumentView.xaml.cs");
+        var viewport = ReadSource("src/Nornia.Desktop/Views/Controls/ReadOnlyCodeViewport.cs");
         var previewCode = ReadSource("src/Nornia.Desktop/Views/FilePreviewView.xaml.cs");
         var tabModel = EditorViewModelSources();
 
-        // VS Code 风格折叠栏(FoldGutterMargin chevron 列)替代被隐藏的 AvalonEdit FoldingMargin;
-        // FoldingManager.Install 会自动插入默认 FoldingMargin,必须移除,否则旧折叠栏仍可见。
-        Assert.Contains("FoldingManager.Install", code);
-        Assert.Contains("new FoldGutterMargin", code);
-        Assert.Contains("OfType<FoldingMargin>()", code);
         Assert.Contains("SetFoldingSections", code);
-        Assert.Contains("BuildCurrentFoldRegions", code);
-        Assert.Contains("CaptureFoldedOffsets", code);
-        // Per-tab reading-position restore (scroll / caret / folded offsets).
+        Assert.Contains("FoldVisibilityMap", viewport);
+        Assert.Contains("GetFoldedOffsets", viewport);
         Assert.Contains("CaptureViewState", code);
         Assert.Contains("RestoreViewState", code);
         Assert.Contains("CodeView.CaptureViewState()", previewCode);
@@ -1616,9 +1785,8 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("ComputeFolds", tabModel);
         Assert.Contains("EditorViewState", tabModel);
         Assert.Contains("CodeFoldSection", tabModel);
-        // indentation guides render from the theme token (CodeIndentationGuideBrush)
-        Assert.Contains("IndentationGuideRenderer", code);
-        Assert.Contains("CodeIndentationGuideBrush", code);
+        Assert.Contains("DrawIndentGuides", viewport);
+        Assert.Contains("CodeIndentationGuideBrush", viewport);
     }
 
     [Fact]
@@ -1627,45 +1795,39 @@ public sealed class DesignSystemResourceTests
         // 贴近 VS Code 观感的代码阅读器特性(逐项随实施推进增补)。
         var code = ReadSource("src/Nornia.Desktop/Views/CodeDocumentView.xaml.cs");
         var view = ReadSource("src/Nornia.Desktop/Views/CodeDocumentView.xaml");
+        var viewport = ReadSource("src/Nornia.Desktop/Views/Controls/ReadOnlyCodeViewport.cs");
 
-        // A1: 当前行高亮是淡 tint,无 1px 边框(HS 主题仍实心,边框已移除)。
-        Assert.Contains("CurrentLineBorder = null", code);
-        Assert.DoesNotContain("CurrentLineBorder = Pen", code);
-
-        // A1b: 选区使用 VS Code 风格的圆角背景、无边框。
-        Assert.Contains("SelectionBorder = null", code);
-        Assert.Contains("SelectionCornerRadius = 3", code);
+        Assert.Contains("CodeCurrentLineBrush", viewport);
+        Assert.Contains("CodeSelectionBrush", viewport);
 
         var dark = ReadSource("src/Nornia.Desktop/Themes/Dark.xaml");
         var light = ReadSource("src/Nornia.Desktop/Themes/Light.xaml");
         var highContrast = ReadSource("src/Nornia.Desktop/Themes/HighContrast.xaml");
-        Assert.Contains("x:Key=\"EditorBrush\" Color=\"#121314\"", dark);
-        Assert.Contains("x:Key=\"SideBarBrush\" Color=\"#191A1B\"", dark);
-        Assert.Contains("x:Key=\"AccentBrush\" Color=\"#297AA0\"", dark);
+        Assert.Contains("x:Key=\"EditorBrush\" Color=\"#17181B\"", dark);
+        Assert.Contains("x:Key=\"SideBarBrush\" Color=\"#222328\"", dark);
+        Assert.Contains("x:Key=\"AccentBrush\" Color=\"#2B6FD6\"", dark);
         Assert.Contains("x:Key=\"CodeSelectionBrush\" Color=\"#DD276782\"", dark);
         Assert.Contains("x:Key=\"EditorBrush\" Color=\"#FFFFFF\"", light);
         // Light 的侧栏/面板/活动栏走 Fluent 阶梯:引用 LayerColor(#F5F5F8)而非硬编码窗口基准色。
         Assert.Contains("x:Key=\"LayerColor\">#F5F5F8</Color>", light);
         Assert.Contains("x:Key=\"SideBarBrush\" Color=\"{StaticResource LayerColor}\"", light);
-        Assert.Contains("x:Key=\"AccentBrush\" Color=\"#0069CC\"", light);
+        Assert.Contains("x:Key=\"AccentBrush\" Color=\"#0F62D6\"", light);
         Assert.Contains("x:Key=\"CodeSelectionBrush\" Color=\"#400069CC\"", light);
         Assert.Contains("x:Key=\"EditorBrush\" Color=\"#000000\"", highContrast);
         Assert.Contains("x:Key=\"TextBrush\" Color=\"#FFFFFF\"", highContrast);
         Assert.Contains("x:Key=\"CodeSelectionBrush\" Color=\"#FFFFFF\"", highContrast);
         Assert.Contains("x:Key=\"CodeIndentationGuideBrush\" Color=\"#FFFFFF\"", highContrast);
 
-        // A2: 活动行号随光标变亮(自定义 margin 替换内置单色 margin)。
-        Assert.Contains("CodeLineNumberMargin", code);
-        Assert.Contains("CodeLineNumberActiveBrush", code);
-        Assert.Contains("OfType<LineNumberMargin>", code);
+        // A2: 活动行号随光标变亮。
+        Assert.Contains("CodeLineNumberActiveBrush", viewport);
 
         // A3: 缩进导线贯穿缩进块,并有光标行活动导线。
-        Assert.Contains("CodeIndentationGuideActiveBrush", code);
+        Assert.Contains("CodeIndentationGuideActiveBrush", viewport);
 
         // A4: 全文档 minimap 使用语义 token 着色 + 查找匹配标记 + 半透明滑条。
         Assert.Contains("CodeMinimapMatchBrush", code);
         Assert.Contains("_minimapTokenKindByLine", code);
-        Assert.Contains("map.LineStripHeight", code);
+        Assert.Contains("_minimapLayout", code);
 
         // A5: 右缘 overview ruler(查找匹配/光标行标记)。
         Assert.Contains("CodeOverviewCanvas", view);
@@ -1681,8 +1843,7 @@ public sealed class DesignSystemResourceTests
 
         // B1: 折叠未变更区块可点击展开(命中检测 + 持久投影的 ExpandAtDisplayIndex)。
         Assert.Contains("ExpandAtDisplayIndex", code);
-        Assert.Contains("GetPositionFloor", code);
-        Assert.Contains("DiffExpandPlaceholderBrush", code);
+        Assert.Contains("GetLineAtViewportY", code);
 
         // B4: 打开即定位首个变更块(不再 ScrollToHome)。
         Assert.DoesNotContain("ScrollToHome", code);
@@ -1690,7 +1851,7 @@ public sealed class DesignSystemResourceTests
 
         // B2: 行号区随字号缩放 + 活动行号变亮 + ± 符号列。
         Assert.Contains("CodeLineNumberActiveBrush", code);
-        Assert.Contains("EditorGutterAddedBrush", code);
+        Assert.Contains("DiffAddedTextBrush", code);
         Assert.Contains("EditorFontSize", code);
 
         // B3: split 模式两栏各有 overview ruler。
@@ -1708,10 +1869,9 @@ public sealed class DesignSystemResourceTests
         Assert.Contains("DiffToolbarSeparatorBrush", view);
         Assert.Contains("DiffOverviewRailBrush", view);
         Assert.Contains("DiffEditorSashBrush", view);
-        Assert.Contains("DiffOverviewViewportBrush", code);
         Assert.Contains("DiffEditorBorderBrush", code);
         Assert.Contains("DiffPlaceholderForegroundBrush", code);
-        Assert.Contains("DrawNumber", code);
+        Assert.Contains("DrawDiffGutter", code);
     }
 
     [Fact]

@@ -49,7 +49,8 @@
                                    RowCommand="{Binding DataContext.ToggleTreeFolderCommand, RelativeSource={RelativeSource AncestorType=views:WorkspaceView}}"
                                    RowCommandParameter="{Binding}">
           <controls:SidebarRowChrome.MainContent>
-            <TextBlock Text="{Binding DisplayName}" Style="{StaticResource WorkspaceFolderNameStyle}" FontSize="{DynamicResource TypeBody}" ToolTip="{Binding Path}" />
+            <TextBlock Text="{Binding DisplayName}" Style="{StaticResource WorkspaceFolderNameStyle}" FontSize="{DynamicResource TypeBody}"
+                       ToolTip="{Binding Path}" ToolTipService.Placement="Right" />
           </controls:SidebarRowChrome.MainContent>
           <controls:SidebarRowChrome.TrailingContent>
             <controls:FileChangeStatusIndicator StatusLetter="{Binding StatusLetter}" IsFolderSummary="True" Margin="8,0,8,0" />
@@ -82,7 +83,8 @@
             <controls:SidebarFileTypeBadge Path="{Binding Path}" />
           </controls:SidebarRowChrome.GlyphContent>
           <controls:SidebarRowChrome.MainContent>
-            <TextBlock Text="{Binding Name}" Style="{StaticResource WorkspaceFileNameStyle}" ToolTip="{Binding Path}" />
+            <TextBlock Text="{Binding Name}" Style="{StaticResource WorkspaceFileNameStyle}" ToolTip="{Binding Path}"
+                       ToolTipService.Placement="Right" />
           </controls:SidebarRowChrome.MainContent>
           <controls:SidebarRowChrome.SecondaryContent>
             <Button Content="{StaticResource CodiconDiff}" Style="{StaticResource WorkspaceRowActionStyle}" FontFamily="{StaticResource IconFontFamily}" ToolTip="查看更改" Command="{Binding DataContext.RequestDiffCommand, RelativeSource={RelativeSource AncestorType=views:WorkspaceView}}" CommandParameter="{Binding Node}" Visibility="{Binding StatusLetter, Converter={StaticResource StringEmptyToCollapsedConverter}}" />
@@ -111,7 +113,7 @@
       <Button Style="{StaticResource IconButton}" Content="{StaticResource CodiconFolderOpened}" FontFamily="{StaticResource IconFontFamily}" Command="{Binding DataContext.ChooseProjectCommand, RelativeSource={RelativeSource AncestorType=views:ExplorerSidebarView}}" Margin="0" AutomationProperties.Name="打开项目目录" />
     </controls:SidebarShell.HeaderActions>
     <controls:SidebarShell.BodyContent>
-      <ListBox ItemsSource="{Binding WorkspaceTreeRows}" SelectedItem="{Binding SelectedTreeRow, Mode=TwoWay}" ItemContainerStyle="{StaticResource SidebarRowItemStyle}" Background="Transparent" BorderThickness="0" Padding="0,8,8,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" MouseEnter="WorkspaceRows_MouseEnter" MouseLeave="WorkspaceRows_MouseLeave">
+      <ListBox ItemsSource="{Binding WorkspaceTreeRows}" SelectedItem="{Binding SelectedTreeRow, Mode=TwoWay}" ItemContainerStyle="{StaticResource SidebarRowItemStyle}" Background="Transparent" BorderThickness="0" Padding="0,8,8,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" PreviewKeyDown="WorkspaceRows_PreviewKeyDown" PreviewMouseLeftButtonDown="WorkspaceRows_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="WorkspaceRows_PreviewMouseLeftButtonUp">
         <ListBox.Resources>
           <DataTemplate DataType="{x:Type local:WorkspaceFolderRow}"><ContentControl Content="{Binding}" ContentTemplate="{StaticResource WorkspaceFolderRowTemplate}" /></DataTemplate>
           <DataTemplate DataType="{x:Type local:WorkspaceFileRow}"><ContentControl Content="{Binding}" ContentTemplate="{StaticResource WorkspaceFileRowTemplate}" /></DataTemplate>

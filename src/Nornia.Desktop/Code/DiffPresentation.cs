@@ -1342,12 +1342,27 @@ public sealed class DiffOverviewState
 public static class DiffHighlightProjection
 {
     /// <summary>Clean per-side source texts and their real-line → clean-line(1-based) maps,
-    /// derived once from the un-collapsed inline render lines.</summary>
+    /// derived once from the un-collapsed inline render lines or upgraded to full-file texts
+    /// when available so multi-line constructs starting before a hunk tokenize accurately.</summary>
     public sealed record DiffHighlightSource(
         string NewText,
         string OldText,
         IReadOnlyDictionary<int, int> NewLineToRank,
-        IReadOnlyDictionary<int, int> OldLineToRank);
+        IReadOnlyDictionary<int, int> OldLineToRank,
+        bool NewIsFullDocument = false,
+        bool OldIsFullDocument = false);
+
+    public static DiffHighlightSource WithFullTexts(
+        DiffHighlightSource hunkFallback,
+        string? fullNewText,
+        string? fullOldText) =>
+        new(
+            fullNewText ?? hunkFallback.NewText,
+            fullOldText ?? hunkFallback.OldText,
+            hunkFallback.NewLineToRank,
+            hunkFallback.OldLineToRank,
+            NewIsFullDocument: fullNewText is not null,
+            OldIsFullDocument: fullOldText is not null);
 
     /// <summary>Builds both clean texts in a single pass. Context lines belong to both sides;
     /// added lines only to the new side; removed lines only to the old side. Meta lines and
@@ -1407,15 +1422,22 @@ public static class DiffHighlightProjection
         {
             var line = paneLines[index];
             IReadOnlyList<CodeTokenSpan>? tokens = null;
-            if (source.NewLineToRank.TryGetValue(line.NewLineNumber ?? -1, out var newRank)
-                && newLineToTokens.TryGetValue(newRank, out var newTokens))
+            var newRank = source.NewIsFullDocument
+                ? line.NewLineNumber
+                : (line.NewLineNumber is { } n && source.NewLineToRank.TryGetValue(n, out var mappedNew) ? mappedNew : (int?)null);
+            if (newRank is { } resolvedNew && newLineToTokens.TryGetValue(resolvedNew, out var newTokens))
             {
                 tokens = newTokens;
             }
-            else if (source.OldLineToRank.TryGetValue(line.OldLineNumber ?? -1, out var oldRank)
-                     && oldLineToTokens.TryGetValue(oldRank, out var oldTokens))
+            else
             {
-                tokens = oldTokens;
+                var oldRank = source.OldIsFullDocument
+                    ? line.OldLineNumber
+                    : (line.OldLineNumber is { } o && source.OldLineToRank.TryGetValue(o, out var mappedOld) ? mappedOld : (int?)null);
+                if (oldRank is { } resolvedOld && oldLineToTokens.TryGetValue(resolvedOld, out var oldTokens))
+                {
+                    tokens = oldTokens;
+                }
             }
 
             if (tokens is null || tokens.Count == 0) continue;

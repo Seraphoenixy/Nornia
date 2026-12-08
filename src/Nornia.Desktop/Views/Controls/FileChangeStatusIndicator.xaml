@@ -29,7 +29,7 @@
   </UserControl.Resources>
 
   <Grid Width="{DynamicResource IconMonogramSlot}" Height="{DynamicResource IconMonogramCell}"
-        ToolTip="{Binding StatusToolTip, ElementName=Root}"
+        ToolTip="{Binding StatusToolTip, ElementName=Root}" ToolTipService.Placement="Right"
         AutomationProperties.Name="{Binding StatusToolTip, ElementName=Root}">
     <TextBlock x:Name="Letter"
                Text="{Binding DisplayLetter, ElementName=Root}"

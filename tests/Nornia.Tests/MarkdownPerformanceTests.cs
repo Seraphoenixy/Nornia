@@ -467,33 +467,12 @@ public sealed class MarkdownRenderResourcesTests
 
             var h1 = Assert.IsType<Paragraph>(MarkdownPreviewView.FindNamedBlock(session.Document, "md_heading_0")!);
             var h2 = Assert.IsType<Paragraph>(MarkdownPreviewView.FindNamedBlock(session.Document, "md_heading_1")!);
-            // M7: 渲染完成前不创建零尺寸标记(首屏不为标题数多付 Visual 布局成本)。
-            Assert.Null(h1.Tag);
-            Assert.Null(h2.Tag);
-        });
-    }
-
-    [Fact]
-    public void HeadingMarker_LazyCreation_IsIdempotent_AndAttachesInlineMarker()
-    {
-        WpfStaContext.Run(() =>
-        {
-            var paragraph = new Paragraph(new Run("heading"));
-            Assert.Null(paragraph.Tag);
-
-            var marker = MarkdownPreviewView.EnsureHeadingMarker(paragraph);
-            Assert.IsAssignableFrom<FrameworkElement>(marker);
-            Assert.Same(marker, paragraph.Tag);
-            Assert.IsType<InlineUIContainer>(paragraph.Inlines.Last());
-            Assert.Same(marker, ((InlineUIContainer)paragraph.Inlines.Last()).Child);
-
-            // 幂等:重复物化返回同一标记,不重复挂 Inline。
-            Assert.Same(marker, MarkdownPreviewView.EnsureHeadingMarker(paragraph));
-            Assert.Equal(1, paragraph.Inlines.Count(inline => inline is InlineUIContainer));
+            // 标题段落里不放任何嵌入 UI 元素(否则会成为文档字符,污染复制文本与选区)。
+            Assert.DoesNotContain(h1.Inlines, inline => inline is InlineUIContainer);
+            Assert.DoesNotContain(h2.Inlines, inline => inline is InlineUIContainer);
         });
     }
 }
-
 // ===== M8: 代码块 Run 合并 =====
 
 /// <summary>M8: 代码块按 100 行合并 Run(内嵌 '\n' 按换行渲染),全文逐字节一致、内联元素骤减。</summary>

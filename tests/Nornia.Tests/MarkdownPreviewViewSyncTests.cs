@@ -51,12 +51,11 @@ public sealed class MarkdownPreviewViewSyncTests
         element.Arrange(new Rect(0, 0, 480, 80));
     }
 
-    /// <summary>标题在视图坐标系中的 Y(经渲染器挂零尺寸标记,与预览视图同一几何来源)。</summary>
+    /// <summary>标题在视图坐标系中的 Y(经字符矩形,与预览视图同一几何来源)。</summary>
     private static double TopY(MarkdownPreviewView view, string wpfName)
     {
         var paragraph = Assert.IsType<Paragraph>(MarkdownPreviewView.FindNamedBlock(view.Document!, wpfName)!);
-        var marker = Assert.IsAssignableFrom<FrameworkElement>(paragraph.Tag!);
-        return marker.TransformToVisual(view).Transform(new Point(0, 0)).Y;
+        return view.HeadingTopInView(paragraph)!.Value;
     }
 
     /// <summary>创建已布局、已载入渲染结果的预览视图;返回 (视图, 标题按行序)。</summary>
@@ -258,6 +257,25 @@ public sealed class MarkdownPreviewViewSyncTests
             Assert.Null(position.Anchor);
             Assert.Equal(0, position.Line);
             Assert.True(position.VerticalOffset >= 0);
+        });
+    }
+
+    [Fact]
+    public async Task SelectionAndCopy_HaveNoTrailingHeadingArtifact_AndProvideContextMenu()
+    {
+        var (view, headings) = await CreateLaidOutViewAsync();
+
+        WpfStaContext.Run(() =>
+        {
+            Assert.Equal(0.35, view.SelectionOpacity, 2);
+            var menu = Assert.IsType<ContextMenu>(view.ContextMenu);
+            var commands = menu.Items.OfType<MenuItem>().Select(item => item.Command).ToArray();
+            Assert.Contains(ApplicationCommands.Copy, commands);
+            Assert.Contains(ApplicationCommands.SelectAll, commands);
+
+            var second = Assert.IsType<Paragraph>(MarkdownPreviewView.FindNamedBlock(view.Document!, headings[1].DocumentName)!);
+            var range = new TextRange(second.ContentStart, second.ContentEnd);
+            Assert.Equal("Second Heading", range.Text);
         });
     }
 }

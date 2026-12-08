@@ -72,4 +72,134 @@ public sealed class CodeSymbolModelTests
         var partial = CodeSymbolAnalyzer.Instance.Analyze("<Project>\n  <Name>ok</Name>\n  <Broken>", Xml().OutlineKind);
         Assert.Contains(partial.All, node => node.Name == "Name");
     }
+
+    [Fact]
+    public void Json_ChineseKeysUseCharacterColumnsForSelectionAndCaretLookup()
+    {
+        var document = CodeSymbolAnalyzer.Instance.Analyze("""
+            {
+              "名称": "示例", "岗位号": 42
+            }
+            """, Json().OutlineKind);
+
+        var name = Assert.Single(document.All, node => node.Name == "名称");
+        var job = Assert.Single(document.All, node => node.Name == "岗位号");
+
+        // Columns count UTF-16 characters, not UTF-8 bytes: 名称 starts after two spaces and
+        // the opening quote, 岗位号 after the first pair, comma and space.
+        Assert.Equal((2, 4, 6), (name.SelectionRange.StartLine, name.SelectionRange.StartColumn, name.SelectionRange.EndColumn));
+        Assert.Equal((2, 16, 19), (job.SelectionRange.StartLine, job.SelectionRange.StartColumn, job.SelectionRange.EndColumn));
+        Assert.Same(name, document.FindDeepestContaining(2, 5));
+        Assert.Same(job, document.FindDeepestContaining(2, 17));
+    }
+
+    [Fact]
+    public void Xml_SelectionRangeCoversTheElementNameOnly()
+    {
+        var document = CodeSymbolAnalyzer.Instance.Analyze("""
+            <root>
+              <child attr="1">
+                <leaf/>
+              </child>
+            </root>
+            """, Xml().OutlineKind);
+
+        var root = Assert.Single(document.All, node => node.Name == "root");
+        var child = Assert.Single(document.All, node => node.Name == "child");
+        var leaf = Assert.Single(document.All, node => node.Name == "leaf");
+
+        Assert.Equal((1, 2, 6), (root.SelectionRange.StartLine, root.SelectionRange.StartColumn, root.SelectionRange.EndColumn));
+        Assert.Equal((2, 4, 9), (child.SelectionRange.StartLine, child.SelectionRange.StartColumn, child.SelectionRange.EndColumn));
+        Assert.Equal((3, 6, 10), (leaf.SelectionRange.StartLine, leaf.SelectionRange.StartColumn, leaf.SelectionRange.EndColumn));
+        Assert.Equal((3, 5, 3, 12), (leaf.Range.StartLine, leaf.Range.StartColumn, leaf.Range.EndLine, leaf.Range.EndColumn));
+    }
+
+    [Fact]
+    public void Python_OutlineContainsDefinitionsOnly_WithIndentationHierarchy()
+    {
+        Assert.Equal(CodeOutlineKind.Python, CodeFileTypeRegistry.Instance.FromExtension(".py").OutlineKind);
+        Assert.Equal(CodeOutlineKind.Python, CodeFileTypeRegistry.Instance.FromExtension(".pyw").OutlineKind);
+        var document = CodeSymbolAnalyzer.Instance.Analyze("""
+            import os
+
+            class A:
+                def method(self, x):
+                    y = x + 1
+                    return y
+
+            def top():
+                pass
+            """, CodeOutlineKind.Python);
+
+        Assert.Equal(["A", "method", "top"], document.All.Where(node => node.ShowInOutline).Select(node => node.Name).ToArray());
+        var type = Assert.Single(document.All, node => node.Name == "A");
+        var method = Assert.Single(document.All, node => node.Name == "method");
+        var top = Assert.Single(document.All, node => node.Name == "top");
+
+        Assert.Equal("type", type.Kind);
+        Assert.Equal(["A", "method"], document.GetAncestors(method).Select(node => node.Name).ToArray());
+        // The block ends on its last statement, not on the blank line before the next definition.
+        Assert.Equal((3, 1, 6, 17), (type.Range.StartLine, type.Range.StartColumn, type.Range.EndLine, type.Range.EndColumn));
+        Assert.Equal((4, 9, 4, 15), (method.SelectionRange.StartLine, method.SelectionRange.StartColumn,
+            method.SelectionRange.StartLine, method.SelectionRange.EndColumn));
+        Assert.Equal((8, 5, 8, 8), (top.SelectionRange.StartLine, top.SelectionRange.StartColumn,
+            top.SelectionRange.StartLine, top.SelectionRange.EndColumn));
+    }
+
+    [Fact]
+    public void Yaml_OutlineContainsMappingKeysOnly_AndListItemsSelectTheKey()
+    {
+        var document = CodeSymbolAnalyzer.Instance.Analyze("""
+            name: demo
+            list:
+              - a: 1
+                b: 2
+            script: |
+              echo hi
+            other: 3
+            """, CodeOutlineKind.Indentation);
+
+        Assert.Equal(["name", "list", "a", "b", "script", "other"],
+            document.All.Where(node => node.ShowInOutline).Select(node => node.Name).ToArray());
+        var item = Assert.Single(document.All, node => node.Name == "a");
+        Assert.Equal(5, item.SelectionRange.StartColumn);
+        var script = Assert.Single(document.All, node => node.Name == "script");
+        Assert.Same(script, document.FindDeepestContaining(6, 3));
+    }
+
+    [Fact]
+    public void CSharp_SelectsDeclarationIdentifiersAndIncludesFieldsEventsAndEnumMembers()
+    {
+        var document = CodeSymbolAnalyzer.Instance.Analyze("""
+            using System;
+
+            [Serializable]
+            public class C
+            {
+                public const int X = 1;
+                public int Field;
+                public event Action? Changed;
+                public enum E { A, B }
+                public void M() { }
+                public static C operator +(C a, C b) => a;
+            }
+            """, CSharp().OutlineKind);
+
+        foreach (var name in new[] { "C", "X", "Field", "Changed", "E", "A", "B", "M", "+" })
+        {
+            Assert.Contains(document.All, node => node.ShowInOutline && node.Name == name);
+        }
+
+        // The attribute belongs to the type range (folding starts there), while navigation
+        // selects the identifier on the declaration line.
+        var type = Assert.Single(document.All, node => node.ShowInOutline && node.Kind == "type" && node.Name == "C");
+        Assert.Equal(3, type.Range.StartLine);
+        Assert.Equal((4, 14, 4, 15), (type.SelectionRange.StartLine, type.SelectionRange.StartColumn,
+            type.SelectionRange.StartLine, type.SelectionRange.EndColumn));
+
+        // Same-line siblings resolve by column, not by the first symbol on the line.
+        Assert.Equal("A", document.FindDeepestContaining(9, 21)?.Name);
+        Assert.Equal("B", document.FindDeepestContaining(9, 24)?.Name);
+        Assert.Equal("E", document.FindDeepestContaining(9, 17)?.Name);
+    }
 }

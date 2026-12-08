@@ -24,6 +24,9 @@ public partial class EditorGroupsView : UserControl
     private Point _editorTabDragStart;
     private WorkbenchTabViewModel? _dragTab;
     private WorkbenchTabViewModel? _contextTab;
+    private ScrollViewer? _tabListScroller;
+    // 鼠标点击标签引起的选中变化不再二次滚动:标签条在点击时保持稳定。
+    private bool _tabSelectionFromMouse;
 
     private const string SplitterColumn = "GroupSplitterStyle";
 
@@ -268,8 +271,62 @@ public partial class EditorGroupsView : UserControl
 
     // ===== 顶层文件标签:统一选择、重排、中键关闭、双击转正 =====
 
+    /// <summary>程序化切换标签(快捷键、溢出菜单、打开/恢复标签)时把选中标签滚入可视区:
+    /// ListBox 只在键盘移动焦点时自动滚动,选中项变化不会。</summary>
+    private void EditorTabList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var fromMouse = _tabSelectionFromMouse;
+        _tabSelectionFromMouse = false;
+        if (fromMouse || EditorTabList.SelectedItem is not { } selected)
+        {
+            return;
+        }
+
+        EditorTabList.ScrollIntoView(selected);
+    }
+
+    /// <summary>标签条溢出时用滚轮横向移动标签(滚轮向下 → 向右),滚动条本身高度为 0,
+    /// 不占用 35px 的标签条高度。</summary>
+    private void EditorTabList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Delta == 0)
+        {
+            return;
+        }
+
+        _tabListScroller ??= FindVisualChild<ScrollViewer>(EditorTabList);
+        if (_tabListScroller is null || _tabListScroller.ScrollableWidth <= 0.5)
+        {
+            return;
+        }
+
+        var target = Math.Clamp(_tabListScroller.HorizontalOffset - e.Delta, 0, _tabListScroller.ScrollableWidth);
+        _tabListScroller.ScrollToHorizontalOffset(target);
+        e.Handled = true;
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindVisualChild<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private void EditorTabList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        _tabSelectionFromMouse = true;
         _editorTabDragStart = e.GetPosition(EditorTabList);
         var source = e.OriginalSource as DependencyObject;
         _dragTab = FindAncestor<Button>(source) is not null
@@ -283,6 +340,9 @@ public partial class EditorGroupsView : UserControl
             _ = preview.LoadAsync();
         }
     }
+
+    private void EditorTabList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        => _tabSelectionFromMouse = false;
 
     private void EditorTabList_PreviewMouseMove(object sender, MouseEventArgs e)
     {

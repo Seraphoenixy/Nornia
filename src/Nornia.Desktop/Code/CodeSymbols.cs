@@ -31,6 +31,10 @@ public readonly record struct CodeSymbolRange(int StartLine, int StartColumn, in
         return line != EndLine || column < EndColumn;
     }
 
+    /// <summary>Line-only containment (any column): callers that only track the carets line must not
+    /// be rejected by the start column of an indented declaration.</summary>
+    public bool ContainsLine(int line) => line >= StartLine && line <= EndLine;
+
     public bool Contains(CodeSymbolRange other) =>
         Contains(other.StartLine, other.StartColumn)
         && (other.EndLine < EndLine || other.EndLine == EndLine && other.EndColumn <= EndColumn);
@@ -130,12 +134,13 @@ public sealed class CodeSymbolDocument
     public CodeSymbolNode? FindById(string? id) =>
         string.IsNullOrEmpty(id) ? null : All.FirstOrDefault(node => node.Id == id);
 
-    public CodeSymbolNode? FindDeepestContaining(int line, int column = 1)
+    public CodeSymbolNode? FindDeepestContaining(int line, int? column = null)
     {
         CodeSymbolNode? result = null;
         foreach (var node in All)
         {
-            if (node.ShowInOutline && node.Range.Contains(line, column)
+            var contains = column is int value ? node.Range.Contains(line, value) : node.Range.ContainsLine(line);
+            if (node.ShowInOutline && contains
                 && (result is null || node.Range.SpanLength < result.Range.SpanLength))
             {
                 result = node;
@@ -285,6 +290,7 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
     private sealed class XmlDraft
     {
         public required string Name { get; init; }
+        public required int NameLength { get; init; }
         public required int StartLine { get; init; }
         public required int StartColumn { get; init; }
         public int EndLine { get; set; }
@@ -297,6 +303,8 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
         public required Seed Container { get; set; }
         public Seed? OwnerProperty { get; init; }
         public Seed? PendingProperty { get; set; }
+        public int SeedIndex { get; init; }
+        public int StartByte { get; init; }
     }
 
     public static readonly CodeSymbolAnalyzer Instance = new();
@@ -317,6 +325,7 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
                 CodeOutlineKind.Json => AnalyzeJson(text),
                 CodeOutlineKind.Brace => AnalyzeBraces(text),
                 CodeOutlineKind.Indentation => AnalyzeIndentation(text),
+                CodeOutlineKind.Python => AnalyzePython(text),
                 CodeOutlineKind.Markdown => AnalyzeMarkdown(text),
                 _ => [],
             };
@@ -339,33 +348,61 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
             switch (node)
             {
                 case NamespaceDeclarationSyntax ns:
-                    AddSyntaxSeed(seeds, ns, "namespace", ns.Name.ToString(), ns.Name.ToString());
+                    AddSyntaxSeed(seeds, ns, "namespace", ns.Name.ToString(), ns.Name.ToString(), ns.Name.GetFirstToken());
                     break;
                 case FileScopedNamespaceDeclarationSyntax fileNs:
-                    AddSyntaxSeed(seeds, fileNs, "namespace", fileNs.Name.ToString(), fileNs.Name.ToString());
+                    AddSyntaxSeed(seeds, fileNs, "namespace", fileNs.Name.ToString(), fileNs.Name.ToString(), fileNs.Name.GetFirstToken());
                     break;
                 case BaseTypeDeclarationSyntax type:
-                    AddSyntaxSeed(seeds, type, "type", TypeName(type), TypeKeyword(type) + " " + TypeName(type));
+                    AddSyntaxSeed(seeds, type, "type", TypeName(type), TypeKeyword(type) + " " + TypeName(type), type.Identifier);
+                    break;
+                case DelegateDeclarationSyntax declaration:
+                    AddSyntaxSeed(seeds, declaration, "type", declaration.Identifier.Text,
+                        "delegate " + declaration.ReturnType + " " + declaration.Identifier.Text + MethodParams(declaration.ParameterList),
+                        declaration.Identifier);
                     break;
                 case MethodDeclarationSyntax method:
                     AddSyntaxSeed(seeds, method, "member", method.Identifier.Text,
-                        method.ReturnType + " " + method.Identifier.Text + MethodParams(method.ParameterList));
+                        method.ReturnType + " " + method.Identifier.Text + MethodParams(method.ParameterList), method.Identifier);
                     break;
                 case ConstructorDeclarationSyntax ctor:
                     AddSyntaxSeed(seeds, ctor, "member", ctor.Identifier.Text,
-                        ctor.Identifier.Text + MethodParams(ctor.ParameterList));
+                        ctor.Identifier.Text + MethodParams(ctor.ParameterList), ctor.Identifier);
+                    break;
+                case DestructorDeclarationSyntax dtor:
+                    AddSyntaxSeed(seeds, dtor, "member", "~" + dtor.Identifier.Text,
+                        "~" + dtor.Identifier.Text + MethodParams(dtor.ParameterList), dtor.Identifier);
+                    break;
+                case OperatorDeclarationSyntax op:
+                    AddSyntaxSeed(seeds, op, "member", op.OperatorToken.Text,
+                        op.ReturnType + " operator " + op.OperatorToken.Text + MethodParams(op.ParameterList), op.OperatorToken);
+                    break;
+                case ConversionOperatorDeclarationSyntax conversion:
+                    AddSyntaxSeed(seeds, conversion, "member",
+                        conversion.ImplicitOrExplicitKeyword.Text + " " + conversion.Type,
+                        conversion.ImplicitOrExplicitKeyword.Text + " operator " + conversion.Type + MethodParams(conversion.ParameterList),
+                        conversion.ImplicitOrExplicitKeyword);
                     break;
                 case PropertyDeclarationSyntax property:
                     AddSyntaxSeed(seeds, property, "member", property.Identifier.Text,
-                        property.Type + " " + property.Identifier.Text);
+                        property.Type + " " + property.Identifier.Text, property.Identifier);
                     break;
                 case EventDeclarationSyntax @event:
                     AddSyntaxSeed(seeds, @event, "member", @event.Identifier.Text,
-                        @event.Type + " event " + @event.Identifier.Text);
+                        @event.Type + " event " + @event.Identifier.Text, @event.Identifier);
+                    break;
+                case EventFieldDeclarationSyntax eventField:
+                    AddVariableSeed(seeds, eventField, eventField.Declaration, "event");
+                    break;
+                case FieldDeclarationSyntax field:
+                    AddVariableSeed(seeds, field, field.Declaration, "field");
                     break;
                 case IndexerDeclarationSyntax indexer:
                     AddSyntaxSeed(seeds, indexer, "member", "this[]",
-                        "this" + MethodParams(indexer.ParameterList));
+                        "this" + MethodParams(indexer.ParameterList), indexer.ThisKeyword);
+                    break;
+                case EnumMemberDeclarationSyntax member:
+                    AddSyntaxSeed(seeds, member, "member", member.Identifier.Text, member.Identifier.Text, member.Identifier);
                     break;
             }
         }
@@ -383,7 +420,8 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
         return seeds;
     }
 
-    private static void AddSyntaxSeed(List<Seed> seeds, SyntaxNode node, string kind, string name, string signature)
+    private static void AddSyntaxSeed(List<Seed> seeds, SyntaxNode node, string kind, string name, string signature,
+        SyntaxToken? nameToken = null)
     {
         var span = node.GetLocation().GetLineSpan();
         var range = new CodeSymbolRange(
@@ -391,7 +429,14 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
             span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1,
             span.EndLinePosition.Character + 1);
-        var selection = new CodeSymbolRange(range.StartLine, range.StartColumn, range.StartLine, range.StartColumn + Math.Max(1, name.Length));
+        // The click target is the symbol name, not the declaration start: attributes and modifiers
+        // can put the declaration's first token on an earlier line or column.
+        var tokenSpan = (nameToken ?? node.GetFirstToken()).GetLocation().GetLineSpan();
+        var selection = new CodeSymbolRange(
+            tokenSpan.StartLinePosition.Line + 1,
+            tokenSpan.StartLinePosition.Character + 1,
+            tokenSpan.StartLinePosition.Line + 1,
+            tokenSpan.StartLinePosition.Character + 1 + Math.Max(1, name.Length));
         var openBrace = node.DescendantTokens().FirstOrDefault(token => token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OpenBraceToken));
         CodeSymbolRange? foldingRange = null;
         if (openBrace.RawKind != 0)
@@ -401,6 +446,20 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
         }
 
         seeds.Add(new Seed(kind, name, name, Truncate(signature), range, selection, foldingRange));
+    }
+
+    /// <summary>Field/event-field declarations can name several variables; outline the first one
+    /// (identical ranges would otherwise nest the siblings inside each other).</summary>
+    private static void AddVariableSeed(List<Seed> seeds, SyntaxNode node, VariableDeclarationSyntax declaration, string keyword)
+    {
+        var variable = declaration.Variables.FirstOrDefault();
+        if (variable is null)
+        {
+            return;
+        }
+
+        var name = variable.Identifier.Text;
+        AddSyntaxSeed(seeds, node, "member", name, $"{declaration.Type} {keyword} {name}", variable.Identifier);
     }
 
     private static IReadOnlyList<Seed> AnalyzeXml(string text)
@@ -424,17 +483,22 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
 
                 if (reader.NodeType == XmlNodeType.Element)
                 {
+                    // IXmlLineInfo.LinePosition is the 1-based column of the element *name*; the
+                    // range starts at the '<' before it (LinePosition - 1).
                     var draft = new XmlDraft
                     {
                         Name = reader.LocalName,
+                        NameLength = reader.Name.Length,
                         StartLine = info.LineNumber,
-                        StartColumn = info.LinePosition + 1,
+                        StartColumn = Math.Max(1, info.LinePosition - 1),
                     };
                     drafts.Add(draft);
                     if (reader.IsEmptyElement)
                     {
+                        // `<Name/>` starts at LinePosition - 1 and is Name.Length + 3 wide (the
+                        // qualified name, so a namespace prefix is counted).
                         draft.EndLine = info.LineNumber;
-                        draft.EndColumn = info.LinePosition + Math.Max(2, reader.Name.Length + 3);
+                        draft.EndColumn = info.LinePosition + reader.Name.Length + 2;
                         draft.Completed = true;
                     }
                     else
@@ -445,8 +509,10 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
                 else if (reader.NodeType == XmlNodeType.EndElement && stack.Count > 0)
                 {
                     var draft = stack.Pop();
+                    // `</Name>`: the '<' is two columns before the reported name position and the
+                    // exclusive end is Name.Length + 3 past it (qualified name).
                     draft.EndLine = info.LineNumber;
-                    draft.EndColumn = info.LinePosition + Math.Max(2, reader.Name.Length + 3);
+                    draft.EndColumn = Math.Max(1, info.LinePosition - 2) + reader.Name.Length + 3;
                     draft.Completed = true;
                 }
             }
@@ -461,8 +527,11 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
             .Select(draft =>
             {
                 var range = new CodeSymbolRange(draft.StartLine, draft.StartColumn, draft.EndLine, draft.EndColumn);
+                // Selection covers the element name only; attributes and angle brackets are not
+                // part of the symbol, and an element with attributes must not select past the name.
+                var nameColumn = draft.StartColumn + 1;
                 return new Seed("element", draft.Name, "<" + draft.Name + ">", "<" + draft.Name + ">", range,
-                    new CodeSymbolRange(draft.StartLine, draft.StartColumn, draft.StartLine, draft.StartColumn + draft.Name.Length + 2));
+                    new CodeSymbolRange(draft.StartLine, nameColumn, draft.StartLine, nameColumn + draft.NameLength));
             })
             .ToArray();
     }
@@ -470,6 +539,7 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
     private static IReadOnlyList<Seed> AnalyzeJson(string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
+        var lineStarts = BuildUtf8LineStarts(bytes);
         var seeds = new List<Seed>();
         var frames = new Stack<JsonFrame>();
         try
@@ -482,7 +552,8 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
                     case JsonTokenType.StartObject:
                     case JsonTokenType.StartArray:
                     {
-                        var start = RangeAt(bytes, (int)reader.TokenStartIndex, (int)reader.TokenStartIndex + 1);
+                        var startByte = (int)reader.TokenStartIndex;
+                        var start = RangeAt(bytes, lineStarts, startByte, startByte + 1);
                         var container = new Seed(
                             reader.TokenType == JsonTokenType.StartObject ? "object" : "array",
                             reader.TokenType == JsonTokenType.StartObject ? "{}" : "[]",
@@ -492,16 +563,23 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
                         var ownerProperty = frames.Count > 0 ? frames.Peek().PendingProperty : null;
                         if (frames.Count > 0) frames.Peek().PendingProperty = null;
 
+                        var seedIndex = seeds.Count;
                         seeds.Add(container);
-                        frames.Push(new JsonFrame { Container = container, OwnerProperty = ownerProperty });
+                        frames.Push(new JsonFrame { Container = container, OwnerProperty = ownerProperty, SeedIndex = seedIndex, StartByte = startByte });
                         break;
                     }
                     case JsonTokenType.PropertyName:
                         if (frames.Count > 0)
                         {
                             var name = reader.GetString() ?? string.Empty;
-                            var start = RangeAt(bytes, (int)reader.TokenStartIndex, (int)reader.BytesConsumed);
-                            frames.Peek().PendingProperty = new Seed("property", name, name, name, start, start);
+                            var tokenStart = (int)reader.TokenStartIndex;
+                            var tokenEnd = PropertyNameEnd(bytes, tokenStart, (int)reader.BytesConsumed);
+                            // Range spans name + value (completed when the value token is read);
+                            // the selection is the key text alone, without quotes or the colon.
+                            var start = RangeAt(bytes, lineStarts, tokenStart, tokenStart + 1);
+                            var selection = RangeAt(bytes, lineStarts,
+                                Math.Min(tokenStart + 1, tokenEnd), tokenEnd);
+                            frames.Peek().PendingProperty = new Seed("property", name, name, name, start, selection);
                         }
 
                         break;
@@ -510,12 +588,12 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
                         if (frames.Count > 0)
                         {
                             var frame = frames.Pop();
-                            var end = RangeAt(bytes, (int)frame.Container.Range.StartByte(bytes), (int)reader.BytesConsumed);
+                            var end = RangeAt(bytes, lineStarts, frame.StartByte, (int)reader.BytesConsumed);
                             frame.Container = frame.Container with
                             {
                                 Range = new CodeSymbolRange(frame.Container.Range.StartLine, frame.Container.Range.StartColumn, end.EndLine, end.EndColumn),
                             };
-                            ReplaceSeed(seeds, frame.Container);
+                            seeds[frame.SeedIndex] = frame.Container;
                             if (frame.OwnerProperty is { } ownerProperty)
                             {
                                 seeds.Add(ownerProperty with
@@ -530,7 +608,7 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
                         if (frames.Count > 0 && frames.Peek().PendingProperty is { } scalarProperty
                             && reader.TokenType is not JsonTokenType.Comment)
                         {
-                            var end = RangeAt(bytes, (int)reader.TokenStartIndex, (int)reader.BytesConsumed);
+                            var end = RangeAt(bytes, lineStarts, (int)reader.TokenStartIndex, (int)reader.BytesConsumed);
                             seeds.Add(scalarProperty with
                             {
                                 Range = new CodeSymbolRange(scalarProperty.Range.StartLine, scalarProperty.Range.StartColumn, end.EndLine, end.EndColumn),
@@ -593,7 +671,7 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
     {
         var seeds = new List<Seed>();
         var lines = NormalizeLines(text);
-        var stack = new Stack<(int Indent, int Line)>();
+        var stack = new Stack<(int Indent, int Line, string Name, int NameColumn)>();
         for (var index = 0; index < lines.Length; index++)
         {
             var line = lines[index];
@@ -602,25 +680,202 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
             while (stack.Count > 0 && indent <= stack.Peek().Indent)
             {
                 var section = stack.Pop();
-                if (index + 1 > section.Line)
-                {
-                    AddLineSeed(seeds, lines, section.Line, index + 1, "section", SectionName(lines[section.Line - 1]), true);
-                }
+                var endLine = Math.Max(section.Line, index);
+                AddLineSeed(seeds, lines, section.Line, endLine, "section", section.Name, true,
+                    selectionColumn: section.NameColumn);
             }
 
-            stack.Push((indent, index + 1));
+            // YAML: only mapping keys form outline sections; scalar/list values are content.
+            if (TryGetYamlKey(line, out var name, out var nameColumn))
+            {
+                stack.Push((indent, index + 1, name, nameColumn));
+            }
         }
 
         while (stack.Count > 0)
         {
             var section = stack.Pop();
-            if (lines.Length > section.Line)
-            {
-                AddLineSeed(seeds, lines, section.Line, lines.Length, "section", SectionName(lines[section.Line - 1]), false);
-            }
+            // A final key without a trailing newline is still a section; its range ends at the
+            // last line of the document.
+            AddLineSeed(seeds, lines, section.Line, lines.Length, "section", section.Name, false,
+                selectionColumn: section.NameColumn);
         }
 
         return seeds;
+    }
+
+    /// <summary>`key: value` mapping key at the start of a YAML line (list-item keys included).
+    /// Returns the 1-based column of the key text, so a list item jumps to the key instead of
+    /// the `-` marker.</summary>
+    private static bool TryGetYamlKey(string line, out string name, out int nameColumn)
+    {
+        name = string.Empty;
+        nameColumn = 1;
+        var indent = line.Length - line.TrimStart().Length;
+        var offset = indent;
+        var trimmed = line[indent..];
+        if (trimmed is "---" or "...")
+        {
+            return false;
+        }
+
+        if (trimmed.StartsWith("- ", StringComparison.Ordinal))
+        {
+            offset += 2;
+            while (offset < line.Length && line[offset] is ' ' or '\t')
+            {
+                offset++;
+            }
+
+            trimmed = line[offset..];
+        }
+
+        var colon = trimmed.IndexOf(':');
+        if (colon <= 0)
+        {
+            return false;
+        }
+
+        if (colon + 1 < trimmed.Length && trimmed[colon + 1] is not (' ' or '\t'))
+        {
+            return false; // e.g. a URL or a quoted scalar
+        }
+
+        var raw = trimmed[..colon];
+        var nameStart = 0;
+        while (nameStart < raw.Length && raw[nameStart] is ' ' or '\t')
+        {
+            nameStart++;
+        }
+
+        var nameEnd = raw.Length;
+        while (nameEnd > nameStart && raw[nameEnd - 1] is ' ' or '\t')
+        {
+            nameEnd--;
+        }
+
+        var quoted = nameEnd - nameStart >= 2 && raw[nameStart] is '"' or '\'';
+        name = raw[nameStart..nameEnd].Trim('"', '\'');
+        if (name.Length is <= 0 or >= 100)
+        {
+            name = string.Empty;
+            return false;
+        }
+
+        nameColumn = offset + nameStart + (quoted ? 2 : 1);
+        return true;
+    }
+
+    private static IReadOnlyList<Seed> AnalyzePython(string text)
+    {
+        var lines = NormalizeLines(text);
+        var seeds = new List<Seed>();
+        var stack = new Stack<(int Indent, int SeedIndex)>();
+        var lastSignificantLine = 0;
+        void CloseBlock(int endLine)
+        {
+            var (_, index) = stack.Pop();
+            var seed = seeds[index];
+            var lastLine = Math.Clamp(endLine, seed.Range.StartLine, Math.Max(seed.Range.StartLine, lines.Length));
+            var endColumn = lastLine >= 1 && lastLine <= lines.Length ? lines[lastLine - 1].Length + 1 : 1;
+            seeds[index] = seed with
+            {
+                Range = new CodeSymbolRange(seed.Range.StartLine, seed.Range.StartColumn, lastLine, endColumn),
+            };
+        }
+
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var line = lines[index];
+            var trimmed = line.TrimStart();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith('@'))
+            {
+                // Blank lines, comments and decorators never end a definition block.
+                continue;
+            }
+
+            var indent = IndentOf(line);
+            while (stack.Count > 0 && indent <= stack.Peek().Indent)
+            {
+                // End at the last significant line, not at the blank/comment lines that sit
+                // between the block and the next definition.
+                CloseBlock(lastSignificantLine);
+            }
+
+            if (!TryParsePythonDefinition(line, out var name, out var nameColumn, out var kind))
+            {
+                lastSignificantLine = index + 1;
+                continue;
+            }
+
+            var startLine = index + 1;
+            var seed = new Seed(
+                kind,
+                name,
+                name,
+                Truncate(trimmed),
+                new CodeSymbolRange(startLine, indent + 1, startLine, line.Length + 1),
+                new CodeSymbolRange(startLine, nameColumn, startLine, nameColumn + Math.Max(1, name.Length)),
+                PreserveEndLine: false,
+                HierarchyLevel: indent);
+            seeds.Add(seed);
+            stack.Push((indent, seeds.Count - 1));
+            lastSignificantLine = startLine;
+        }
+
+        while (stack.Count > 0)
+        {
+            CloseBlock(lastSignificantLine);
+        }
+
+        return seeds;
+    }
+
+    /// <summary>Recognizes `def name`, `async def name` and `class name` at the start of a
+    /// stripped Python line; returns the identifier's 1-based column.</summary>
+    private static bool TryParsePythonDefinition(string line, out string name, out int nameColumn, out string kind)
+    {
+        name = string.Empty;
+        nameColumn = 1;
+        kind = "member";
+        var offset = line.Length - line.TrimStart().Length;
+        var span = line.AsSpan(offset);
+        if (span.StartsWith("async ", StringComparison.Ordinal))
+        {
+            span = span[6..];
+            offset += 6;
+        }
+
+        int keywordLength;
+        if (span.StartsWith("def ", StringComparison.Ordinal))
+        {
+            keywordLength = 4;
+        }
+        else if (span.StartsWith("class ", StringComparison.Ordinal))
+        {
+            keywordLength = 6;
+            kind = "type";
+        }
+        else
+        {
+            return false;
+        }
+
+        var nameStart = keywordLength;
+        var nameEnd = nameStart;
+        while (nameEnd < span.Length && (char.IsLetterOrDigit(span[nameEnd]) || span[nameEnd] == '_'))
+        {
+            nameEnd++;
+        }
+
+        if (nameEnd == nameStart)
+        {
+            return false;
+        }
+
+        name = span[nameStart..nameEnd].ToString();
+        nameColumn = offset + nameStart + 1;
+        return true;
     }
 
     private static IReadOnlyList<Seed> AnalyzeMarkdown(string text)
@@ -652,13 +907,14 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
     }
 
     private static void AddLineSeed(List<Seed> seeds, string[] lines, int startLine, int endLine,
-        string kind, string name, bool preserveEndLine, int? hierarchyLevel = null)
+        string kind, string name, bool preserveEndLine, int? hierarchyLevel = null, int? selectionColumn = null)
     {
         var startColumn = Math.Max(1, lines[startLine - 1].Length - lines[startLine - 1].TrimStart().Length + 1);
         var endColumn = endLine <= lines.Length ? lines[endLine - 1].Length + 1 : 1;
         var range = new CodeSymbolRange(startLine, startColumn, endLine, endColumn);
+        var selectionStart = Math.Max(1, selectionColumn ?? startColumn);
         seeds.Add(new Seed(kind, name, name, name, range,
-            new CodeSymbolRange(startLine, startColumn, startLine, startColumn + Math.Max(1, name.Length)),
+            new CodeSymbolRange(startLine, selectionStart, startLine, selectionStart + Math.Max(1, name.Length)),
             PreserveEndLine: preserveEndLine, HierarchyLevel: hierarchyLevel));
     }
 
@@ -697,20 +953,47 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
             string.Empty, seed.Kind, seed.Name, seed.DisplayName, seed.Signature, seed.Range,
             seed.SelectionRange, seed.FoldingRange, seed.ShowInOutline, seed.PreserveEndLine)).ToArray();
         var roots = new List<CodeSymbolNode>();
-        var children = nodes.ToDictionary(node => node, _ => new List<CodeSymbolNode>());
+        var children = new Dictionary<CodeSymbolNode, List<CodeSymbolNode>>(nodes.Length);
         for (var i = 0; i < nodes.Length; i++)
         {
-            var parent = ordered[i].HierarchyLevel is int childLevel
-                ? nodes
-                    .Take(i)
-                    .Where((candidate, index) => ordered[index].HierarchyLevel is int parentLevel
-                        && parentLevel < childLevel)
-                    .LastOrDefault()
-                : nodes
-                    .Take(i)
-                    .Where(candidate => candidate.Range.Contains(ordered[i].Range))
-                    .OrderBy(candidate => candidate.Range.SpanLength)
-                    .FirstOrDefault();
+            children[nodes[i]] = [];
+        }
+
+        var rangeStack = new Stack<int>();
+        var hierarchyStack = new Stack<int>();
+
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            CodeSymbolNode? parent = null;
+            if (ordered[i].HierarchyLevel is int childLevel)
+            {
+                while (hierarchyStack.Count > 0 && (ordered[hierarchyStack.Peek()].HierarchyLevel ?? int.MaxValue) >= childLevel)
+                {
+                    hierarchyStack.Pop();
+                }
+
+                if (hierarchyStack.Count > 0)
+                {
+                    parent = nodes[hierarchyStack.Peek()];
+                }
+
+                hierarchyStack.Push(i);
+            }
+            else
+            {
+                while (rangeStack.Count > 0 && !nodes[rangeStack.Peek()].Range.Contains(ordered[i].Range))
+                {
+                    rangeStack.Pop();
+                }
+
+                if (rangeStack.Count > 0)
+                {
+                    parent = nodes[rangeStack.Peek()];
+                }
+
+                rangeStack.Push(i);
+            }
+
             if (parent is null)
             {
                 roots.Add(nodes[i]);
@@ -764,32 +1047,60 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
         return (line + 1, offset - starts[line] + 1);
     }
 
-    private static CodeSymbolRange RangeAt(byte[] bytes, int start, int end)
+    private static int[] BuildUtf8LineStarts(byte[] bytes)
     {
-        var line = 1;
-        var lineStart = 0;
-        for (var i = 0; i < start && i < bytes.Length; i++)
+        var starts = new List<int>(Math.Max(16, bytes.Length / 40)) { 0 };
+        var span = bytes.AsSpan();
+        var pos = 0;
+        while (pos < span.Length)
         {
-            if (bytes[i] == (byte)'\n') { line++; lineStart = i + 1; }
+            var rel = span[pos..].IndexOf((byte)'\n');
+            if (rel < 0) break;
+            pos += rel + 1;
+            starts.Add(pos);
         }
 
-        var endLine = line;
-        var endLineStart = lineStart;
-        for (var i = start; i < end && i < bytes.Length; i++)
-        {
-            if (bytes[i] == (byte)'\n') { endLine++; endLineStart = i + 1; }
-        }
+        return starts.ToArray();
+    }
 
-        return new CodeSymbolRange(line, start - lineStart + 1, endLine, Math.Max(1, end - endLineStart + 1));
+    /// <summary>Maps UTF-8 byte offsets to a 1-based line + UTF-16 character column. Lines come
+    /// from the byte index; columns must be counted in decoded characters, otherwise non-ASCII
+    /// text (Chinese keys in JSON) reports byte-based columns and jumps land right of the token.</summary>
+    private static CodeSymbolRange RangeAt(byte[] bytes, int[] lineStarts, int start, int end)
+    {
+        var startLineIdx = Array.BinarySearch(lineStarts, start);
+        if (startLineIdx < 0) startLineIdx = ~startLineIdx - 1;
+        startLineIdx = Math.Clamp(startLineIdx, 0, lineStarts.Length - 1);
+
+        var endLineIdx = Array.BinarySearch(lineStarts, end);
+        if (endLineIdx < 0) endLineIdx = ~endLineIdx - 1;
+        endLineIdx = Math.Clamp(endLineIdx, startLineIdx, lineStarts.Length - 1);
+
+        return new CodeSymbolRange(
+            startLineIdx + 1,
+            1 + Encoding.UTF8.GetCharCount(bytes, lineStarts[startLineIdx], Math.Max(0, start - lineStarts[startLineIdx])),
+            endLineIdx + 1,
+            1 + Encoding.UTF8.GetCharCount(bytes, lineStarts[endLineIdx], Math.Max(0, end - lineStarts[endLineIdx])));
     }
 
     private static int IndentOf(string line) => line.TakeWhile(ch => ch is ' ' or '\t').Sum(ch => ch == '\t' ? 4 : 1);
 
-    private static string SectionName(string line)
+    /// <summary>End byte of the JSON property name token itself: <see cref="Utf8JsonReader.BytesConsumed"/>
+    /// after a PropertyName token also covers the colon and following whitespace, which would make
+    /// the outline selection include the separator. Trims those, then the closing quote.</summary>
+    private static int PropertyNameEnd(byte[] bytes, int start, int end)
     {
-        var trimmed = line.Trim();
-        var end = trimmed.IndexOfAny([':', '(']);
-        return end > 0 ? trimmed[..end].Trim() : trimmed;
+        while (end > start && bytes[end - 1] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)':')
+        {
+            end--;
+        }
+
+        if (end > start + 1 && bytes[end - 1] == (byte)'"')
+        {
+            end--;
+        }
+
+        return Math.Max(start + 1, end);
     }
 
     private static string HeaderName(string text, int braceOffset)
@@ -839,22 +1150,5 @@ public sealed class CodeSymbolAnalyzer : ICodeSymbolAnalyzer
         var index = seeds.FindIndex(seed => seed.Kind == replacement.Kind && seed.Range.StartLine == replacement.Range.StartLine
             && seed.Range.StartColumn == replacement.Range.StartColumn && seed.Name == replacement.Name);
         if (index >= 0) seeds[index] = replacement;
-    }
-}
-
-internal static class CodeSymbolRangeExtensions
-{
-    // JSON token offsets are only used while parsing the current document; deriving the byte
-    // position again keeps the public range type independent of UTF-8 implementation details.
-    public static int StartByte(this CodeSymbolRange range, byte[] bytes)
-    {
-        var line = 1;
-        var offset = 0;
-        while (line < range.StartLine && offset < bytes.Length)
-        {
-            if (bytes[offset++] == (byte)'\n') line++;
-        }
-
-        return Math.Min(bytes.Length, offset + Math.Max(0, range.StartColumn - 1));
     }
 }

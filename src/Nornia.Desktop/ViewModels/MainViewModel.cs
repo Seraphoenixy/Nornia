@@ -1262,6 +1262,9 @@ public partial class MainViewModel : ObservableObject
     public ProjectsViewModel? Projects => _projects;
     public SettingsEditorViewModel? SettingsEditor => _settings?.Editor;
 
+    /// <summary>命令路由:打开资源管理器页(VS Code 习惯键 Ctrl+Shift+E)。</summary>
+    public void NavigateToExplorer() => SelectNavigationItem(NavigationTargets.Explorer);
+
     [RelayCommand]
     private void OpenGit() => SelectNavigationItem(NavigationTargets.Git);
 

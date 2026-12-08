@@ -227,6 +227,11 @@
   <SolidColorBrush x:Key="CodeTokenTagBrush" Color="#FFE27A" />
   <SolidColorBrush x:Key="CodeTokenAttributeBrush" Color="#9CDCFE" />
   <SolidColorBrush x:Key="CodeTokenLinkBrush" Color="#9CDCFE" />
+  <SolidColorBrush x:Key="CodeTokenControlKeywordBrush" Color="#FFB4FF" />
+  <SolidColorBrush x:Key="CodeTokenVariableBrush" Color="#9CDCFE" />
+  <SolidColorBrush x:Key="CodeTokenConstantBrush" Color="#7CCBFF" />
+  <SolidColorBrush x:Key="CodeTokenPreprocessorBrush" Color="#FFB4FF" />
+  <SolidColorBrush x:Key="CodeTokenOperatorBrush" Color="#FFFFFF" />
 
   <!-- ===== Terminal palette (high contrast: maximum separation brights on black) ===== -->
   <SolidColorBrush x:Key="TerminalDefaultForegroundBrush" Color="#FFFFFF" />
@@ -248,4 +253,12 @@
   <SolidColorBrush x:Key="TerminalBrightMagentaBrush" Color="#FFC7FD" />
   <SolidColorBrush x:Key="TerminalBrightCyanBrush" Color="#B8F6FF" />
   <SolidColorBrush x:Key="TerminalBrightWhiteBrush" Color="#FFFFFF" />
+
+  <!-- 系统选中色覆盖:DataGrid/ListBox 默认模板用 SystemColors 的 Highlight/InactiveSelectionHighlight,
+       不覆盖时失焦的选中行会回退为系统浅灰/白底(深色模式下刺眼)。 -->
+  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#000000" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#555555" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#FFFFFF" />
+  <Color x:Key="{x:Static SystemColors.HighlightColorKey}">#FFFFFF</Color>
 </ResourceDictionary>

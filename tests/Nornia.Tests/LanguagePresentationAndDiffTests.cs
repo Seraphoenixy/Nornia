@@ -564,6 +564,37 @@ public sealed class DiffHighlightProjectionTests
         Assert.Equal(3, source.NewLineToRank[3]);   // 末尾 context 新行 3
         Assert.Equal(3, source.OldLineToRank[3]);
     }
+
+    [Fact]
+    public async Task WithFullTexts_ClosesPythonDocstringStartedBeforeHunk_MatchesStandardView()
+    {
+        var fullOld = "def foo():\n    \"\"\"\n    docstring\n    \"\"\"\n    return 1\n";
+        var fullNew = "def foo():\n    \"\"\"\n    docstring\n    \"\"\"\n    return 2\n";
+        IReadOnlyList<DiffRenderLine> renderLines =
+        [
+            new("@@ -4,2 +4,2 @@", GitDiffLineKind.HunkHeader, null, null),
+            new("    \"\"\"", GitDiffLineKind.Context, 4, 4),
+            new("    return 1", GitDiffLineKind.Removed, 5, null),
+            new("    return 2", GitDiffLineKind.Added, null, 5),
+        ];
+
+        var hunkFallback = DiffHighlightProjection.BuildSource(renderLines);
+        var effective = DiffHighlightProjection.WithFullTexts(hunkFallback, fullNew, fullOld);
+        var pyType = CodeFileTypeRegistry.Instance.FromPath("example.py");
+
+        var newSnap = await CodePresentationService.Instance.AnalyzeTokensAsync(effective.NewText, pyType, 1);
+        var oldSnap = await CodePresentationService.Instance.AnalyzeTokensAsync(effective.OldText, pyType, 1);
+        var pane = DiffHighlightProjection.BuildPaneTokens(
+            renderLines,
+            newSnap.TokensByLine!,
+            oldSnap.TokensByLine!,
+            effective);
+
+        // 第 3 行（removed: "    return 1"）与第 4 行（added: "    return 2"）必须识别为关键字 return，
+        // 而不是被第 2 行的闭合 """ 误判为多行字符串正文。
+        Assert.Contains(pane[3], t => t.Kind == CodeTokenKind.Keyword);
+        Assert.Contains(pane[4], t => t.Kind == CodeTokenKind.Keyword);
+    }
 }
 
 public sealed class WindowedContentSourceTests

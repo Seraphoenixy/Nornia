@@ -127,6 +127,50 @@ public sealed class CommandShortcutFocusPolicyTests
     }
 
     [Fact]
+    public async Task VsCodeHabitKeys_OpenPagesAndCommandPalette()
+    {
+        var fixture = Create();
+
+        Assert.True(await fixture.Keybindings.DispatchAsync("ctrl+shift+e"));
+        Assert.IsType<ExplorerPageViewModel>(fixture.Main.SelectedNavigationItem?.Page);
+
+        Assert.True(await fixture.Keybindings.DispatchAsync("ctrl+shift+g"));
+        Assert.IsType<GitViewModel>(fixture.Main.SelectedNavigationItem?.Page);
+
+        Assert.True(await fixture.Keybindings.DispatchAsync("f1"));
+        Assert.True(fixture.Main.QuickInput.IsOpen);
+    }
+
+    [Fact]
+    public async Task AltArrows_TraverseNavigationHistory()
+    {
+        var fixture = Create();
+        fixture.Main.NavigateByIndexCommand.Execute(2);
+        var second = fixture.Main.SelectedNavigationItem;
+        fixture.Main.NavigateByIndexCommand.Execute(3);
+        var third = fixture.Main.SelectedNavigationItem;
+        Assert.NotNull(second);
+        Assert.NotNull(third);
+        Assert.NotSame(second, third);
+
+        Assert.True(await fixture.Keybindings.DispatchAsync("alt+left"));
+        Assert.Same(second, fixture.Main.SelectedNavigationItem);
+
+        Assert.True(await fixture.Keybindings.DispatchAsync("alt+right"));
+        Assert.Same(third, fixture.Main.SelectedNavigationItem);
+    }
+
+    [Fact]
+    public async Task AltArrows_AreLeftToTheTerminal()
+    {
+        var fixture = Create();
+        Focus(fixture, terminal: true);
+
+        Assert.False(await fixture.Keybindings.DispatchAsync("alt+left"));
+        Assert.False(await fixture.Keybindings.DispatchAsync("alt+right"));
+    }
+
+    [Fact]
     public async Task EditorFindKeys_DispatchOnCodeAndDiffEditorsButNotTerminal()
     {
         // Ctrl+F / F3 / Ctrl+G / Ctrl+Shift+T 是命令平台的默认键位(此前硬编码在视图 code-behind,

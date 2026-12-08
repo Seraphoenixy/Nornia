@@ -365,6 +365,70 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
         }
     }
 
+    /// <summary>SCM 状态发布后同步打开的 Diff 标签。内部暂存/取消暂存/提交会抑制仓库监视器,
+    /// 文件监视器也看不到 index 变化,因此必须由状态发布方显式推送;否则标签一直显示上一轮
+    /// 的差异。未跟踪文件被加入索引后,这里把标签切到已暂存侧。</summary>
+    public async Task ApplyRepositoryStatusAsync(string repositoryPath, GitRepositoryStatus status)
+    {
+        if (!status.IsRepository)
+        {
+            return;
+        }
+
+        var stagedByPath = new Dictionary<string, GitFileChange>(StringComparer.OrdinalIgnoreCase);
+        foreach (var change in status.StagedChanges)
+        {
+            stagedByPath[NormalizeGitPath(change.Path)] = change;
+        }
+
+        var unstagedByPath = new Dictionary<string, GitFileChange>(StringComparer.OrdinalIgnoreCase);
+        foreach (var change in status.UnstagedChanges)
+        {
+            unstagedByPath[NormalizeGitPath(change.Path)] = change;
+        }
+
+        List<Task>? pending = null;
+        foreach (var tab in Groups.AllTabs.OfType<DiffTab>().ToArray())
+        {
+            if (tab.Request.CommitHash is not null ||
+                !string.Equals(tab.Request.RepositoryPath, repositoryPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var path = NormalizeGitPath(tab.Request.Path);
+            var hasStaged = stagedByPath.TryGetValue(path, out var stagedChange);
+            var hasUnstaged = unstagedByPath.TryGetValue(path, out var unstagedChange);
+            // 用户正在查看的一侧仍存在时保持不动(同一文件可以同时有暂存与未暂存差异);该侧
+            // 已不存在时跟随文件移动到的另一侧。两侧都不存在 = 文件已干净,保留侧别并用空
+            // diff 表达"没有可显示的差异"。
+            var staged = tab.DisplayIsStaged;
+            var untracked = tab.DisplayIsUntracked;
+            if (hasStaged && !hasUnstaged)
+            {
+                staged = true;
+                untracked = false;
+            }
+            else if (!hasStaged && hasUnstaged)
+            {
+                staged = false;
+                untracked = unstagedChange!.IsUntracked;
+            }
+            else if (hasStaged)
+            {
+                untracked = false;
+            }
+
+            var change = staged ? stagedChange : unstagedChange;
+            (pending ??= []).Add(tab.ApplyRepositoryStatusAsync(staged, untracked, change));
+        }
+
+        if (pending is not null)
+        {
+            await Task.WhenAll(pending).ConfigureAwait(true);
+        }
+    }
+
     private static string NormalizeGitPath(string path) =>
         path.Replace('\\', '/').TrimStart('/');
 
@@ -581,13 +645,15 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
 
     /// <summary>Opens a read-only file and positions the active preview at a 1-based line/column.
     /// Search and other navigation surfaces use this façade instead of reaching into a tab's
-    /// loading implementation.</summary>
+    /// loading implementation. A positive <paramref name="selectionLength"/> also selects the
+    /// match range, so a jumped-to search hit is highlighted, not just scrolled into view.</summary>
     public async Task OpenFileAtAsync(
         string path,
         int line,
         int column,
         bool permanent = false,
-        ProjectWorkspaceContext? expectedWorkspaceContext = null)
+        ProjectWorkspaceContext? expectedWorkspaceContext = null,
+        int selectionLength = 0)
     {
         var context = expectedWorkspaceContext ?? _workspaceService?.Current;
         if (expectedWorkspaceContext is not null && !IsWorkspaceContextCurrent(context)) return;
@@ -595,6 +661,12 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
         if (!IsWorkspaceContextCurrent(context)) return;
         if (SelectedTab is not FilePreviewTab preview)
         {
+            return;
+        }
+
+        if (selectionLength > 0)
+        {
+            preview.SelectRange(line, column, selectionLength);
             return;
         }
 
@@ -633,6 +705,14 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
         if (e.PropertyName == nameof(FilePreviewTab.IsBlameVisible))
         {
             BlamePreferred = tab.IsBlameVisible;
+        }
+
+        // 字号/字体是工作台级阅读偏好:Ctrl+滚轮调一个标签时其余阅读页立即跟随,
+        // 不等待设置写盘的异步回环,也不因立即应用而把跟随标签各写一遍。
+        if (!_applyingSettings &&
+            e.PropertyName is nameof(FilePreviewTab.FontSize) or nameof(FilePreviewTab.FontFamily))
+        {
+            ApplyReadingTypographyToAll(tab.FontSize, tab.FontFamily, tab);
         }
 
         if (_settingsService is null || _applyingSettings)
@@ -674,6 +754,103 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
             tab.RulerColumns);
         MarkPreviewOptionsPending(tab);
         _ = PersistPreviewOptionsAsync(tab, options, _workspaceService?.Current);
+    }
+
+    /// <summary>把当前标签的字号/字体同步到所有打开的阅读标签(文件预览与 Diff)。
+    /// 应用期间置 <see cref="_applyingSettings"/> 以阻止跟随标签把同一值再写回设置。</summary>
+    private void ApplyReadingTypographyToAll(double fontSize, string fontFamily, EditorTabItem except)
+    {
+        if (_applyingSettings) return;
+        _applyingSettings = true;
+        try
+        {
+            foreach (var candidate in Groups.AllTabs)
+            {
+                if (ReferenceEquals(candidate, except)) continue;
+                switch (candidate)
+                {
+                    case FilePreviewTab preview:
+                        preview.FontSize = fontSize;
+                        preview.FontFamily = fontFamily;
+                        break;
+                    case DiffTab diff:
+                        diff.EditorFontSize = fontSize;
+                        diff.FontFamily = fontFamily;
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            _applyingSettings = false;
+        }
+    }
+
+    private void OnDiffOptionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not DiffTab tab || _applyingSettings) return;
+        if (e.PropertyName is not (nameof(DiffTab.EditorFontSize) or nameof(DiffTab.FontFamily))) return;
+
+        ApplyReadingTypographyToAll(tab.EditorFontSize, tab.FontFamily, tab);
+        if (_settingsService is null) return;
+        _ = PersistReadingTypographyAsync(tab.EditorFontSize, tab.FontFamily, _workspaceService?.Current);
+    }
+
+    /// <summary>Diff 阅读器没有文件预览的整套选项快照,字号/字体单独写回 User 作用域
+    /// (与预览写回同一个键),保证下一次打开任何阅读标签时字号一致。</summary>
+    private async Task PersistReadingTypographyAsync(
+        double fontSize,
+        string fontFamily,
+        ProjectWorkspaceContext? workspaceContext)
+    {
+        var gateEntered = false;
+        try
+        {
+            await _previewOptionsGate.WaitAsync();
+            gateEntered = true;
+            if (_settingsService is null || !IsWorkspaceContextCurrent(workspaceContext)) return;
+            var session = await GetSettingsSessionAsync(null, workspaceContext);
+            if (!IsWorkspaceContextCurrent(workspaceContext)) return;
+            var scale = UiFontService.ClampScale(
+                session.Current?.Effective(BuiltInSettingsCatalog.UiScale) ?? UiFontService.DefaultScale);
+            SettingOperation[] operations =
+            [
+                new(BuiltInSettingsCatalog.EditorFontSize.Id,
+                    JsonValue.Create(Math.Round(fontSize / scale, 1))),
+                new(BuiltInSettingsCatalog.EditorFontFamily.Id,
+                    JsonValue.Create(fontFamily)),
+            ];
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var result = await session.CommitAsync(SettingScope.User, operations);
+                if (result.Status == SettingsCommitStatus.Success) return;
+                if (attempt == 2 || result.Status is not (SettingsCommitStatus.FileError or SettingsCommitStatus.Conflict))
+                {
+                    return;
+                }
+
+                await Task.Delay(50 * (attempt + 1));
+                await session.RefreshAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logService.Write("WARNING", $"无法保存阅读器字号：{ex.Message}");
+        }
+        finally
+        {
+            if (gateEntered)
+            {
+                try
+                {
+                    _previewOptionsGate.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Shutdown can dispose the gate after the write acquired it.
+                }
+            }
+        }
     }
 
     private async Task PersistPreviewOptionsAsync(
@@ -834,6 +1011,7 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
             IsPreview = request.IsPreview && _enablePreviewTabs,
         };
         tab.HunkMutationCompleted += OnDiffHunkMutationCompleted;
+        tab.PropertyChanged += OnDiffOptionChanged;
         // diff 右键"在代码标签页打开文件"→ 在共享编辑器组打开该文件。
         tab.OpenInCodeRequested += (_, _) => _ = OpenFileAsync(
             request.Path,
@@ -868,6 +1046,10 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
             if (tab is FilePreviewTab candidatePreview)
             {
                 candidatePreview.PropertyChanged -= OnPreviewOptionChanged;
+            }
+            if (tab is DiffTab candidateDiff)
+            {
+                candidateDiff.PropertyChanged -= OnDiffOptionChanged;
             }
             tab.ReleaseResources();
             // 双击再次打开(树双击/标签双击):已打开的预览直接转正为常驻标签。
@@ -992,6 +1174,7 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
         if (tab is DiffTab diffTab)
         {
             diffTab.HunkMutationCompleted -= OnDiffHunkMutationCompleted;
+            diffTab.PropertyChanged -= OnDiffOptionChanged;
         }
 
         _ = PersistReadingStateSafelyAsync(tab, _workspaceService?.Current);
@@ -1009,6 +1192,7 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
         if (tab is DiffTab diffTab)
         {
             diffTab.HunkMutationCompleted -= OnDiffHunkMutationCompleted;
+            diffTab.PropertyChanged -= OnDiffOptionChanged;
         }
 
         if (persist)
@@ -1350,19 +1534,20 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
                 _enablePreviewTabs = snapshot.Effective(BuiltInSettingsCatalog.EnablePreview);
                 _contentLimits = SettingsOptionsMapper.ReadingLimits(snapshot);
                 var code = SettingsOptionsMapper.CodeReading(snapshot);
-                foreach (var tab in Groups.AllTabs.OfType<FilePreviewTab>().Where(tab =>
-                                 snapshot.Context.LanguageId is null ||
-                                 string.Equals(tab.FileType.LanguageId, snapshot.Context.LanguageId, StringComparison.OrdinalIgnoreCase)))
+                var diff = SettingsOptionsMapper.Diff(snapshot);
+                var languageId = snapshot.Context.LanguageId;
+                foreach (var tab in Groups.AllTabs.OfType<FilePreviewTab>())
                 {
+                    var languageMatches = languageId is null ||
+                        string.Equals(tab.FileType.LanguageId, languageId, StringComparison.OrdinalIgnoreCase);
                     // An earlier write can publish its settings snapshot while newer local option
                     // changes are still queued. Keep the live tab as the local source of truth
                     // until its final captured snapshot has been persisted.
-                    if (HasPendingPreviewOptions(tab)) continue;
-                    tab.ContentLimits = _contentLimits;
-                    tab.WordWrap = code.WordWrap;
+                    if (languageMatches && !HasPendingPreviewOptions(tab))
+                    {
+                        tab.ContentLimits = _contentLimits;
+                        tab.WordWrap = code.WordWrap;
                         tab.ShowMinimap = code.ShowMinimap;
-                        tab.FontSize = code.FontSize;
-                        tab.FontFamily = code.FontFamily;
                         tab.ShowLineNumbers = code.ShowLineNumbers;
                         tab.ShowIndentGuides = code.ShowIndentGuides;
                         tab.ShowFoldingControls = code.ShowFoldingControls;
@@ -1372,23 +1557,30 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
                         tab.LineNumbersRelative = code.LineNumbersRelative;
                         tab.RulerColumns = code.RulerColumns;
                     }
-                    if (snapshot.Context.LanguageId is null)
+
+                    // 字号/字体是工作台级阅读偏好:即使用户作用域提交来自某一个语言会话,
+                    // 快照的语言上下文也只是这次写入的附带信息,不得把其他语言留在旧字号。
+                    // 仍有待写选项的标签保留本地值,避免较旧的快照把连续缩放覆盖回上一档。
+                    if (!HasPendingPreviewOptions(tab))
                     {
-                        var diff = SettingsOptionsMapper.Diff(snapshot);
-                        foreach (var tab in Groups.AllTabs.OfType<DiffTab>())
-                        {
-                            tab.ContentLimits = _contentLimits;
-                            tab.EditorFontSize = code.FontSize;
-                            tab.FontFamily = code.FontFamily;
-                            tab.DiffMode = diff.DefaultLayout == DiffLayoutMode.SideBySide ? GitDiffMode.SideBySide : GitDiffMode.Inline;
-                            tab.IsContextCollapsed = diff.CollapseUnchangedContext;
-                            tab.ShowIntralineChanges = diff.ShowIntralineChanges;
-                            tab.ShowOverviewRuler = diff.ShowOverviewRuler;
-                            tab.SynchronizeScrolling = diff.SynchronizeScrolling;
-                            tab.UseInlineWhenNarrow = diff.UseInlineWhenNarrow;
-                            tab.IgnoreTrimWhitespace = diff.IgnoreWhitespaceEndOfLine;
-                        }
+                        tab.FontSize = code.FontSize;
+                        tab.FontFamily = code.FontFamily;
                     }
+                }
+                foreach (var tab in Groups.AllTabs.OfType<DiffTab>())
+                {
+                    tab.EditorFontSize = code.FontSize;
+                    tab.FontFamily = code.FontFamily;
+                    if (languageId is not null) continue;
+                    tab.ContentLimits = _contentLimits;
+                    tab.DiffMode = diff.DefaultLayout == DiffLayoutMode.SideBySide ? GitDiffMode.SideBySide : GitDiffMode.Inline;
+                    tab.IsContextCollapsed = diff.CollapseUnchangedContext;
+                    tab.ShowIntralineChanges = diff.ShowIntralineChanges;
+                    tab.ShowOverviewRuler = diff.ShowOverviewRuler;
+                    tab.SynchronizeScrolling = diff.SynchronizeScrolling;
+                    tab.UseInlineWhenNarrow = diff.UseInlineWhenNarrow;
+                    tab.IgnoreTrimWhitespace = diff.IgnoreWhitespaceEndOfLine;
+                }
                     // 降低标签上限:只回收预览标签,常驻/固定标签不因设置变化被强制关闭。
                     if (_editorLimitEnabled)
                     {
@@ -1788,6 +1980,7 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
             diff.SynchronizeScrolling = diffOptions.SynchronizeScrolling;
             diff.UseInlineWhenNarrow = diffOptions.UseInlineWhenNarrow;
             diff.IgnoreTrimWhitespace = diffOptions.IgnoreWhitespaceEndOfLine;
+            diff.PropertyChanged += OnDiffOptionChanged;
         }
 
         // 惰性恢复:活动标签同样不预加载 —— 首次交互(标签条/编辑区点击或换选标签)才解码。
@@ -1852,7 +2045,10 @@ public sealed partial class EditorAreaViewModel : ObservableObject, IShutdownPar
         tab.ViewState = new(reading.VerticalOffset, reading.CaretLine, reading.CaretColumn,
             reading.ExpandedRegions?.ToHashSet(), reading.FoldedSymbolIds?.ToHashSet(),
             reading.HorizontalOffset);
-        tab.SearchText = reading.SearchText ?? string.Empty;
+        // 仅挂起查找词,不在恢复阶段执行查找:执行查找会把 CurrentMatchViewIndex 置为 0,
+        // 视图随即选中并居中首个匹配,新打开的预览看起来像"开局就选中几个字母"。查找词在
+        // 用户打开查找框(Ctrl+F)时再填回输入框。
+        tab.RestoreFindText(reading.SearchText);
         if (Enum.TryParse<MarkdownViewMode>(reading.MarkdownMode, true, out var markdownMode))
         {
             tab.MarkdownMode = markdownMode;

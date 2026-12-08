@@ -245,9 +245,12 @@
                 ToolTip="显示全部打开的编辑器（按最近使用排序）" AutomationProperties.Name="显示全部编辑器" />
       <ListBox x:Name="EditorTabList" ItemsSource="{Binding Tabs}"
                SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
+               SelectionChanged="EditorTabList_SelectionChanged"
                AllowDrop="True" Background="Transparent" BorderThickness="0"
                Height="{DynamicResource SizeTabBar}" VerticalContentAlignment="Stretch"
+               PreviewMouseWheel="EditorTabList_PreviewMouseWheel"
                PreviewMouseLeftButtonDown="EditorTabList_PreviewMouseLeftButtonDown"
+               PreviewMouseLeftButtonUp="EditorTabList_PreviewMouseLeftButtonUp"
                PreviewMouseMove="EditorTabList_PreviewMouseMove"
                PreviewMouseDown="EditorTabList_PreviewMouseDown"
                PreviewMouseRightButtonDown="EditorTabList_PreviewMouseRightButtonDown"
@@ -257,6 +260,20 @@
                Drop="EditorTabList_Drop" MouseDoubleClick="EditorTabList_MouseDoubleClick"
                ItemContainerStyle="{StaticResource UnifiedTabItemStyle}"
                ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <ListBox.Resources>
+          <!-- 标签横向溢出时滚动条不占高度:全局横向滚动条高 8px,会把 35px 的标签底部裁掉。
+               横向位置改用滚轮移动,右端“⋯”按钮仍按最近使用列出全部标签。 -->
+          <Style TargetType="ScrollBar">
+            <Style.Triggers>
+              <Trigger Property="Orientation" Value="Horizontal">
+                <Setter Property="Height" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="IsHitTestVisible" Value="False" />
+              </Trigger>
+            </Style.Triggers>
+          </Style>
+        </ListBox.Resources>
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
         </ListBox.ItemsPanel>

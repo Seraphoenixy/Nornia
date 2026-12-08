@@ -2,8 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
-using ICSharpCode.AvalonEdit;
-using ICSharpCode.AvalonEdit.Document;
+using Nornia.Desktop.Code;
 using Nornia.Desktop.Views;
 
 namespace Nornia.Tests;
@@ -64,10 +63,10 @@ public sealed class DiffDocumentViewLayoutTests
                     lines[i] = $"line {i}";
                 }
 
-                view.InlineEditor.Document = new TextDocument(string.Join('\n', lines));
+                view.InlineEditor.SetDocument(string.Join('\n', lines), CodeFileType.PlainText());
                 host.UpdateLayout();
 
-                var bar = FindVerticalScrollBar(view.InlineEditor);
+                var bar = view.InlineEditor.VerticalScrollBarControl;
                 Assert.NotNull(bar);
                 Assert.True(bar!.ActualHeight > 0, "单栏编辑器应显示垂直滚动条");
 
@@ -83,6 +82,86 @@ public sealed class DiffDocumentViewLayoutTests
                 host.Close();
             }
         });
+    }
+
+    [Fact]
+    public void StickyHeaderAndFindWidget_LeaveTheScrollBarReachable()
+    {
+        WpfStaContext.Run(() =>
+        {
+            var view = new DiffDocumentView();
+            var host = new Window { Content = view, Width = 720, Height = 420, ShowInTaskbar = false };
+            host.Show();
+            try
+            {
+                var lines = new string[400];
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    lines[i] = $"line {i}";
+                }
+
+                view.InlineEditor.SetDocument(string.Join('\n', lines), CodeFileType.PlainText());
+                // 段头在本测试中不依赖 diff 内容:强制可见后验证其横向拉伸不进入滚动条区间。
+                view.DiffStickyHost.Visibility = Visibility.Visible;
+                host.UpdateLayout();
+
+                var bar = view.InlineEditor.VerticalScrollBarControl;
+                Assert.True(bar.ActualWidth > 0, "单栏编辑器应显示垂直滚动条");
+                var barLeft = bar.TransformToVisual(view.InlinePane).Transform(new Point(0, 0)).X;
+
+                var stickyRight = RightEdgeInPane(view.InlinePane, view.DiffStickyHost);
+                Assert.True(stickyRight <= barLeft + 0.5,
+                    $"吸顶段头覆盖了滚动条: stickyRight={stickyRight:F1}, barLeft={barLeft:F1}");
+
+                var findRight = RightEdgeInPane(view.InlinePane, view.DiffFindHost);
+                Assert.True(findRight <= barLeft + 0.5,
+                    $"查找浮层覆盖了滚动条: findRight={findRight:F1}, barLeft={barLeft:F1}");
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(300)]
+    [InlineData(720)]
+    public void FindWidget_StaysInsideTheEditorPaneAtNarrowWidths(double width)
+    {
+        WpfStaContext.Run(() =>
+        {
+            var view = new DiffDocumentView();
+            var host = new Window { Content = view, Width = width, Height = 420, ShowInTaskbar = false };
+            host.Show();
+            try
+            {
+                view.DiffFindHost.Visibility = Visibility.Visible;
+                host.UpdateLayout();
+
+                var left = view.DiffFindHost.TransformToVisual(view).Transform(new Point(0, 0)).X;
+                var right = left + view.DiffFindHost.ActualWidth;
+                Assert.True(left >= -0.5 && right <= view.ActualWidth + 0.5,
+                    $"查找浮层超出编辑区: left={left:F1}, right={right:F1}, view={view.ActualWidth:F1}");
+
+                var boxRight = view.DiffFindBox.TransformToVisual(view.DiffFindHost)
+                    .Transform(new Point(view.DiffFindBox.ActualWidth, 0)).X;
+                Assert.True(boxRight <= view.DiffFindHost.ActualWidth + 0.5,
+                    $"查找输入框超出浮层: boxRight={boxRight:F1}, host={view.DiffFindHost.ActualWidth:F1}");
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private static double RightEdgeInPane(FrameworkElement pane, FrameworkElement element)
+    {
+        var point = element.Visibility == Visibility.Collapsed
+            ? new Point(Math.Max(0, element.ActualWidth), 0)
+            : new Point(element.ActualWidth, 0);
+        return element.TransformToVisual(pane).Transform(point).X;
     }
 
     private static void AssertFlush(Grid pane, FrameworkElement editor, Canvas rail)

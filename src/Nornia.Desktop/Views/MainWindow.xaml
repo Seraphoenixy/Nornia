@@ -80,10 +80,12 @@
       </Style.Triggers>
     </Style>
     <!-- VS Code command center: the title-bar entry opens the same command palette as
-         Ctrl+Shift+P. Keep its width in sync with the overlay and use a bounded radius;
-         RadiusPill can render as a spindle when the caption is resized or DPI-scaled. -->
+         Ctrl+Shift+P. Its width is capped by the palette token and stretches with the title-bar
+         middle slot, so a narrow window shrinks it instead of letting it overlap the menu or
+         window controls. The palette mirrors this width. -->
     <Style x:Key="TitleBarCommandCenterButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="Width" Value="{DynamicResource SizeCommandPalette}" />
+      <Setter Property="MinWidth" Value="200" />
+      <Setter Property="MaxWidth" Value="{DynamicResource SizeCommandPalette}" />
       <Setter Property="Height" Value="26" />
       <Setter Property="Margin" Value="4,0,0,0" />
       <Setter Property="Padding" Value="10,0,12,0" />
@@ -191,8 +193,8 @@
             </MenuItem>
           </MenuItem>
           <MenuItem Header="转到" Style="{StaticResource TitleBarMenuItemStyle}">
-            <MenuItem Header="后退" Command="{Binding GoBackCommand}" />
-            <MenuItem Header="前进" Command="{Binding GoForwardCommand}" />
+            <MenuItem Header="后退" Command="{Binding GoBackCommand}" InputGestureText="Alt+←" />
+            <MenuItem Header="前进" Command="{Binding GoForwardCommand}" InputGestureText="Alt+→" />
             <MenuItem Header="转到文件…" Command="{Binding Commands[workbench.action.quickOpen]}" InputGestureText="Ctrl+P" />
             <Separator />
             <MenuItem Header="转到下一个更改" Command="{Binding Commands[workbench.action.compareEditor.nextChange]}" InputGestureText="Alt+F5" />
@@ -215,22 +217,29 @@
           </MenuItem>
         </Menu>
 
-        <!-- 中部: 返回/前进按钮(内存导航历史)+ 工作区命令中心(当前工作区名称, 无项目时 Nornia) -->
-        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"
-                    shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <!-- 中部: 返回/前进按钮(内存导航历史)+ 工作区命令中心(当前工作区名称, 无项目时 Nornia)。
+             命令中心占用剩余槽宽(上限为 SizeCommandPalette),窄窗口下收缩而不是压住菜单或窗口按钮。 -->
+        <Grid Grid.Column="2" VerticalAlignment="Center"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
           <Button Style="{StaticResource TitleBarIconButton}" Command="{Binding GoBackCommand}"
                   ToolTip="{loc:StringLoc Key=NavBack}" AutomationProperties.Name="{loc:StringLoc Key=NavBack}"
                   AutomationProperties.AutomationId="NavigateBack">
             <TextBlock Text="{StaticResource CodiconArrowLeft}" FontFamily="{StaticResource IconFontFamily}"
                        FontSize="{DynamicResource IconInline}" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button Style="{StaticResource TitleBarIconButton}" Command="{Binding GoForwardCommand}"
+          <Button Grid.Column="1" Style="{StaticResource TitleBarIconButton}" Command="{Binding GoForwardCommand}"
                   ToolTip="{loc:StringLoc Key=NavForward}" AutomationProperties.Name="{loc:StringLoc Key=NavForward}"
                   AutomationProperties.AutomationId="NavigateForward">
             <TextBlock Text="{StaticResource CodiconArrowRight}" FontFamily="{StaticResource IconFontFamily}"
                        FontSize="{DynamicResource IconInline}" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button x:Name="CommandCenterButton" Style="{StaticResource TitleBarCommandCenterButton}"
+          <Button Grid.Column="2" x:Name="CommandCenterButton" Style="{StaticResource TitleBarCommandCenterButton}"
+                  HorizontalAlignment="Stretch"
                   Command="{Binding Commands[workbench.action.showCommands]}"
                   ToolTip="命令面板" AutomationProperties.Name="命令面板"
                   VerticalAlignment="Center">
@@ -242,7 +251,7 @@
                          VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-        </StackPanel>
+        </Grid>
 
         <!-- 右侧: 左边栏切换 / 底栏切换 位于窗口控制按钮之前(VS Code 布局切换按钮)。
              侧栏切换使用 VS Code layout-sidebar-left 风格的轮廓图形,避免把文件夹字形误当作
@@ -422,11 +431,12 @@
                   </Button.Style>
                 </Button>
               </StackPanel>
-              <!-- 日志搜索/级别过滤仅服务于输出与问题面板;终端选中时隐藏。 -->
-              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0"
-                          Visibility="{Binding IsTerminalSelected, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
-                <TextBox Width="180" Text="{Binding PanelSearchText, UpdateSourceTrigger=PropertyChanged}" ToolTip="{loc:StringLoc Key=Search_LogPlaceholder}" />
-                <ComboBox Width="104" Margin="8,0,0,0"
+              <!-- 日志搜索/级别过滤仅服务于输出与问题面板;终端选中时隐藏。
+                   搜索框占中段剩余宽度(MinWidth 80),级别下拉固定在最右:面板变窄时
+                   下拉不再压到右侧清除按钮上。 -->
+              <DockPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,8,0" LastChildFill="True"
+                         Visibility="{Binding IsTerminalSelected, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+                <ComboBox DockPanel.Dock="Right" Width="104" Margin="8,0,0,0"
                           ItemsSource="{Binding PanelLevelOptions}"
                           SelectedItem="{Binding PanelLevelFilter}">
                   <ComboBox.ItemTemplate>
@@ -435,7 +445,26 @@
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-              </StackPanel>
+                <!-- 提示放水印,不挂 ToolTip:输入框提示弹层会落在下方列表上并拦截点击。 -->
+                <Grid>
+                  <TextBox MinWidth="80" Text="{Binding PanelSearchText, UpdateSourceTrigger=PropertyChanged}"
+                           AutomationProperties.Name="{loc:StringLoc Key=Search_LogPlaceholder}" />
+                  <TextBlock Text="{loc:StringLoc Key=Search_LogPlaceholder}" IsHitTestVisible="False"
+                             Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="6,0,0,0"
+                             TextTrimming="CharacterEllipsis">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding PanelSearchText}" Value="">
+                            <Setter Property="Visibility" Value="Visible" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Grid>
+              </DockPanel>
               <!-- A single right-aligned action slot keeps terminal controls, clear and collapse
                    actions mutually non-overlapping in every panel mode. -->
               <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
@@ -446,7 +475,7 @@
                           FontFamily="{StaticResource IconFontFamily}" />
                   <ComboBox Width="150" Margin="4,0" VerticalAlignment="Center"
                             ItemsSource="{Binding Terminal.Profiles}" SelectedItem="{Binding Terminal.SelectedProfile}"
-                            DisplayMemberPath="Name" ToolTip="默认 Shell 配置文件(已有会话不受切换影响)" />
+                            DisplayMemberPath="Name" AutomationProperties.Name="默认 Shell 配置文件（已有会话不受切换影响）" />
                   <Button Style="{StaticResource IconButton}" Content="{StaticResource CodiconClearAll}" FontSize="{DynamicResource IconInline}"
                           Command="{Binding Commands[workbench.action.terminal.clear]}"
                           AutomationProperties.Name="清屏" ToolTip="清屏" FontFamily="{StaticResource IconFontFamily}" />
@@ -588,6 +617,50 @@
                             Visibility="{Binding IsTerminalSelected, Converter={StaticResource BooleanToVisibilityConverter}}" />
           </Grid>
         </Border>
+
+        <!-- 通知 toast:编辑器区右下角堆叠,容量 3、8 秒自动消失、点击关闭;
+             操作失败终态经 PageViewModel.OperationFailed 聚合而来(状态栏一行文字易被忽略)。
+             原位置(标题栏下方的右上角)会覆盖标签条右端与「⋯」溢出按钮并拦截点击;
+             放在编辑器区内可避开标签条、状态栏与底部面板。 -->
+        <ItemsControl Grid.Row="0" ItemsSource="{Binding Notifications}" Panel.ZIndex="35"
+                      HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16"
+                      Focusable="False" IsHitTestVisible="True">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Button Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                      CommandParameter="{Binding}" Cursor="Hand" Margin="0,0,0,8"
+                      AutomationProperties.Name="关闭通知">
+                <Button.Template>
+                  <ControlTemplate TargetType="Button">
+                    <Border Width="300" Padding="10,8" CornerRadius="{StaticResource RadiusMd}"
+                            Background="{DynamicResource ToolTipBackgroundBrush}"
+                            BorderBrush="{DynamicResource ErrorTextBrush}" BorderThickness="1"
+                            Effect="{StaticResource ShadowPopupEffect}">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Level}" Value="warning">
+                              <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Level}" Value="info">
+                              <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <StackPanel>
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                        <TextBlock Text="{Binding Message}" FontSize="{DynamicResource TypeBody}" Foreground="{DynamicResource MutedTextBrush}"
+                                   TextWrapping="Wrap" Margin="0,2,0,0" MaxHeight="60" ToolTip="{Binding Message}" />
+                      </StackPanel>
+                    </Border>
+                  </ControlTemplate>
+                </Button.Template>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </Grid>
     </Grid>
 
@@ -634,8 +707,12 @@
                分屏时显示当前选中标签的状态(VS Code 同一语义)。 -->
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                       Visibility="{Binding Workbench.SelectedEditorTab.EditorTab, Converter={StaticResource DocumentTabVisibilityConverter}}">
-            <TextBlock Text="{Binding Workbench.SelectedEditorTab.EditorTab.CaretPositionText}" FontSize="{DynamicResource TypeBody}"
-                       Foreground="{DynamicResource StatusBarForegroundBrush}" VerticalAlignment="Center" MinWidth="96" />
+            <!-- 光标位置可点击打开“转到行 / 列”(VS Code 状态栏行为),同时提供悬停反馈。 -->
+            <Button Style="{StaticResource StatusBarItem}" Command="{Binding Commands[workbench.action.gotoLine]}"
+                    ToolTip="转到行 / 列（Ctrl+G）" AutomationProperties.Name="转到行或列">
+              <TextBlock Text="{Binding Workbench.SelectedEditorTab.EditorTab.CaretPositionText}" FontSize="{DynamicResource TypeBody}"
+                         Foreground="{DynamicResource StatusBarForegroundBrush}" VerticalAlignment="Center" MinWidth="96" />
+            </Button>
             <TextBlock Text="只读" FontSize="{DynamicResource TypeBody}" Foreground="{DynamicResource StatusBarForegroundBrush}" VerticalAlignment="Center" />
             <TextBlock Text="·" FontSize="{DynamicResource TypeBody}" Foreground="{DynamicResource StatusBarForegroundBrush}" VerticalAlignment="Center" Margin="8,0" />
           </StackPanel>
@@ -750,48 +827,6 @@
       </Grid>
     </Border>
 
-    <!-- 通知 toast:右上角(标题栏之下)堆叠,容量 3、8 秒自动消失、点击关闭;
-         操作失败终态经 PageViewModel.OperationFailed 聚合而来(状态栏一行文字易被忽略)。 -->
-    <ItemsControl Grid.RowSpan="3" ItemsSource="{Binding Notifications}" Panel.ZIndex="35"
-                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,44,16,0"
-                  Focusable="False" IsHitTestVisible="True">
-      <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-      <ItemsControl.ItemTemplate>
-        <DataTemplate>
-          <Button Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                  CommandParameter="{Binding}" Cursor="Hand" Margin="0,0,0,8"
-                  AutomationProperties.Name="关闭通知">
-            <Button.Template>
-              <ControlTemplate TargetType="Button">
-                <Border Width="300" Padding="10,8" CornerRadius="{StaticResource RadiusMd}"
-                        Background="{DynamicResource ToolTipBackgroundBrush}"
-                        BorderBrush="{DynamicResource ErrorTextBrush}" BorderThickness="1"
-                        Effect="{StaticResource ShadowPopupEffect}">
-                  <Border.Style>
-                    <Style TargetType="Border">
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding Level}" Value="warning">
-                          <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding Level}" Value="info">
-                          <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Border.Style>
-                  <StackPanel>
-                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                    <TextBlock Text="{Binding Message}" FontSize="{DynamicResource TypeBody}" Foreground="{DynamicResource MutedTextBrush}"
-                               TextWrapping="Wrap" Margin="0,2,0,0" MaxHeight="60" ToolTip="{Binding Message}" />
-                  </StackPanel>
-                </Border>
-              </ControlTemplate>
-            </Button.Template>
-          </Button>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-
     <!-- QuickInput (VS Code command palette / quick open):
          全窗口遮罩压暗整个壳层(标题栏/侧栏/编辑器/状态栏,VS Code 行为),调色板从顶栏中部项目框下方展开。
          遮罩与承载面板必须是根 Grid 的最后子元素:遮罩盖过状态栏,承载面板再盖过遮罩,
@@ -810,7 +845,9 @@
              IsOpen="{Binding QuickInput.IsOpen}">
         <!-- Fluent Elevation:命令面板是工作台最高浮层,用 Overlay 档阴影 + RadiusLg 圆角;
              阴影经 AllowsTransparency 的 Popup 表面绘制,无需额外留边。 -->
-        <Border x:Name="QuickInputPanelBorder" Width="{DynamicResource SizeCommandPalette}" MaxHeight="400"
+        <Border x:Name="QuickInputPanelBorder" Width="{DynamicResource SizeCommandPalette}"
+                MaxWidth="{Binding ActualWidth, ElementName=CommandCenterButton}"
+                MinWidth="220" MaxHeight="400"
                 PreviewKeyDown="QuickInputOverlay_PreviewKeyDown"
                 Background="{DynamicResource QuickInputBackgroundBrush}" BorderBrush="{DynamicResource StrongBorderBrush}"
                 BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"

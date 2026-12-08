@@ -1,26 +1,25 @@
 using Nornia.Desktop.Code;
 using Nornia.Desktop.Views;
+using Nornia.Desktop.Views.Controls;
 
 namespace Nornia.Tests;
 
-/// <summary>编辑器不挂载 AvalonEdit 内置定义,文本高亮完全由 TextMate token colorizer(行索引)
-/// 提供——避免打开文件时“默认上色 → 文本高亮”的闪变。无 token 的纯文本/未分词行显示为纯文本。
-/// 首屏增量快照(IsComplete=false)已覆盖首个可见屏幕,因此不会出现整篇缺省色。</summary>
+/// <summary>CodeDocumentView 使用自研 ReadOnlyCodeViewport 渲染,不挂载 AvalonEdit 控件与内置高亮定义。</summary>
 public sealed class CodeDocumentViewFallbackTests
 {
     [Fact]
-    public void EditorNeverUsesBuiltInAvalonEditHighlighting()
+    public void EditorUsesReadOnlyCodeViewportAndAcceptsSnapshots()
     {
-        object? initial = null;
-        object? duringPartial = null;
-        object? afterComplete = null;
+        ReadOnlyCodeViewport? viewport = null;
+        int lineCount = 0;
 
         WpfStaContext.Run(() =>
         {
             var view = new CodeDocumentView();
             view.HighlightingName = "C#";
             view.SourceText = "public class A { }";
-            initial = view.Editor.SyntaxHighlighting; // 初始:不挂内置定义
+            viewport = view.ViewportControl;
+            lineCount = view.LineCount;
 
             var partial = new CodePresentationSnapshot(
                 1,
@@ -32,31 +31,28 @@ public sealed class CodeDocumentViewFallbackTests
                 null)
             { IsComplete = false };
             view.PresentationSnapshot = partial;
-            duringPartial = view.Editor.SyntaxHighlighting;
 
             var complete = partial with { DocumentVersion = 2, IsComplete = true };
             view.PresentationSnapshot = complete;
-            afterComplete = view.Editor.SyntaxHighlighting;
         });
 
-        Assert.Null(initial);       // 初始:无内置上色
-        Assert.Null(duringPartial); // 部分快照:仍无内置上色(token 由 colorizer 绘制)
-        Assert.Null(afterComplete); // 完整快照:语义配色接管
+        Assert.NotNull(viewport);
+        Assert.Equal(1, lineCount);
     }
 
     [Fact]
-    public void EmptySnapshotKeepsSyntaxHighlightingNull()
+    public void EmptySnapshotHandlesGracefully()
     {
-        object? afterEmpty = null;
+        int textLength = -1;
 
         WpfStaContext.Run(() =>
         {
             var view = new CodeDocumentView();
             view.HighlightingName = "C#";
-            view.PresentationSnapshot = CodePresentationSnapshot.Empty(1); // 释放/初始态
-            afterEmpty = view.Editor.SyntaxHighlighting;
+            view.PresentationSnapshot = CodePresentationSnapshot.Empty(1);
+            textLength = view.TextLength;
         });
 
-        Assert.Null(afterEmpty);
+        Assert.Equal(0, textLength);
     }
 }

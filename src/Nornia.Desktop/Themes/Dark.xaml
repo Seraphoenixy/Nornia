@@ -7,53 +7,53 @@
   -->
 
   <!-- Core surfaces -->
-  <SolidColorBrush x:Key="WindowBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="TitleBarBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="EditorBrush" Color="#121314" />
-  <SolidColorBrush x:Key="SideBarBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="ActivityBarBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="PanelBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="CardBrush" Color="#242526" />
-  <SolidColorBrush x:Key="InputBrush" Color="#191A1B" />
+  <SolidColorBrush x:Key="WindowBrush" Color="#1C1D21" />
+  <SolidColorBrush x:Key="TitleBarBrush" Color="#1C1D21" />
+  <SolidColorBrush x:Key="EditorBrush" Color="#17181B" />
+  <SolidColorBrush x:Key="SideBarBrush" Color="#222328" />
+  <SolidColorBrush x:Key="ActivityBarBrush" Color="#1C1D21" />
+  <SolidColorBrush x:Key="PanelBrush" Color="#222328" />
+  <SolidColorBrush x:Key="CardBrush" Color="#2B2C32" />
+  <SolidColorBrush x:Key="InputBrush" Color="#1A1B1F" />
   <!-- Fluent 分层阶梯:Dark 下编辑器为最暗层(内容层),Card 为亮一档的浮面。
        LayerBrush/LayerAltBrush 暴露阶梯供新视图消费,既有表面值保持 VS Code 2026 对齐不动。 -->
-  <Color x:Key="LayerColor">#242526</Color>
-  <Color x:Key="LayerAltColor">#2C2D2E</Color>
+  <Color x:Key="LayerColor">#2B2C32</Color>
+  <Color x:Key="LayerAltColor">#34353C</Color>
   <SolidColorBrush x:Key="LayerBrush" Color="{StaticResource LayerColor}" />
   <SolidColorBrush x:Key="LayerAltBrush" Color="{StaticResource LayerAltColor}" />
   <!-- text-caret / cursor color on InputBrush surfaces -->
   <SolidColorBrush x:Key="CaretBrush" Color="#BBBEBF" />
-  <SolidColorBrush x:Key="HoverBrush" Color="#242526" />
+  <SolidColorBrush x:Key="HoverBrush" Color="#2D2E35" />
   <!-- WPF uses #AARRGGBB: VS Code #FFFFFF22 -> translucent white #22FFFFFF. -->
   <SolidColorBrush x:Key="SelectionBrush" Color="#22FFFFFF" />
-  <SolidColorBrush x:Key="BorderBrush" Color="#2A2B2C" />
-  <SolidColorBrush x:Key="StrongBorderBrush" Color="#333536" />
-  <SolidColorBrush x:Key="SashBrush" Color="#2A2B2C" />
-  <SolidColorBrush x:Key="SashHoverBrush" Color="#3994BC" />
+  <SolidColorBrush x:Key="BorderBrush" Color="#2F3036" />
+  <SolidColorBrush x:Key="StrongBorderBrush" Color="#3D3E46" />
+  <SolidColorBrush x:Key="SashBrush" Color="#2F3036" />
+  <SolidColorBrush x:Key="SashHoverBrush" Color="#60A5FA" />
   <!-- 悬浮窗表面(VS Code editorHoverWidget):提交详情 ToolTip 的背景与边框 -->
-  <SolidColorBrush x:Key="ToolTipBackgroundBrush" Color="#202122" />
-  <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#2A2B2C" />
+  <SolidColorBrush x:Key="ToolTipBackgroundBrush" Color="#2B2C32" />
+  <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#3D3E46" />
 
   <!-- Accent / controls -->
-  <SolidColorBrush x:Key="AccentBrush" Color="#297AA0" />
-  <SolidColorBrush x:Key="ButtonBrush" Color="#297AA0" />
-  <SolidColorBrush x:Key="ButtonHoverBrush" Color="#2B7DA3" />
-  <SolidColorBrush x:Key="ButtonSecondaryBrush" Color="#242526" />
+  <SolidColorBrush x:Key="AccentBrush" Color="#2B6FD6" />
+  <SolidColorBrush x:Key="ButtonBrush" Color="#2B6FD6" />
+  <SolidColorBrush x:Key="ButtonHoverBrush" Color="#3A7FE6" />
+  <SolidColorBrush x:Key="ButtonSecondaryBrush" Color="#2B2C32" />
 
   <!-- ===== Interaction states (VS Code style: hover / pressed / focus / disabled) =====
        Pressed tints sit between hover and selection so a mouse-down reads clearly, and the
        button-pressed shades darken the solid accent surfaces without losing hierarchy. -->
-  <SolidColorBrush x:Key="PressedBrush" Color="#313233" />
-  <SolidColorBrush x:Key="PressedBorderBrush" Color="#3994BC" />
-  <SolidColorBrush x:Key="ButtonPressedBrush" Color="#1F5C78" />
+  <SolidColorBrush x:Key="PressedBrush" Color="#383941" />
+  <SolidColorBrush x:Key="PressedBorderBrush" Color="#60A5FA" />
+  <SolidColorBrush x:Key="ButtonPressedBrush" Color="#2158AD" />
   <SolidColorBrush x:Key="DangerPressedBrush" Color="#7B3028" />
 
   <!-- Foregrounds -->
-  <SolidColorBrush x:Key="TextBrush" Color="#BFBFBF" />
+  <SolidColorBrush x:Key="TextBrush" Color="#E4E4E8" />
   <SolidColorBrush x:Key="BrightTextBrush" Color="#FFFFFF" />
-  <SolidColorBrush x:Key="MutedTextBrush" Color="#8C8C8C" />
+  <SolidColorBrush x:Key="MutedTextBrush" Color="#A1A1AB" />
   <!-- contrast vs #181818 ~5.1:1 (WCAG AA for small text) -->
-  <SolidColorBrush x:Key="SubtleTextBrush" Color="#8C8C8C" />
+  <SolidColorBrush x:Key="SubtleTextBrush" Color="#A1A1AB" />
 
   <!-- Semantic status -->
   <SolidColorBrush x:Key="DangerBrush" Color="#F48771" />
@@ -62,78 +62,78 @@
   <!-- VS Code SCM 状态字母专用色（M / D） -->
   <SolidColorBrush x:Key="ScmModifiedBrush" Color="#E5BA7D" />
   <SolidColorBrush x:Key="ScmDeletedBrush" Color="#F48771" />
-  <SolidColorBrush x:Key="InfoBrush" Color="#1E3A47" />
-  <SolidColorBrush x:Key="InfoAccentBrush" Color="#48A0C7" />
-  <SolidColorBrush x:Key="SubtitleBrush" Color="#8C8C8C" />
-  <SolidColorBrush x:Key="SideHeaderBrush" Color="#242526" />
-  <SolidColorBrush x:Key="ActiveGlyphBrush" Color="#48A0C7" />
-  <SolidColorBrush x:Key="TabGlyphBrush" Color="#48A0C7" />
-  <SolidColorBrush x:Key="NavGlyphBrush" Color="#8C8C8C" />
+  <SolidColorBrush x:Key="InfoBrush" Color="#1E3354" />
+  <SolidColorBrush x:Key="InfoAccentBrush" Color="#6CB0FF" />
+  <SolidColorBrush x:Key="SubtitleBrush" Color="#A1A1AB" />
+  <SolidColorBrush x:Key="SideHeaderBrush" Color="#2B2C32" />
+  <SolidColorBrush x:Key="ActiveGlyphBrush" Color="#6CB0FF" />
+  <SolidColorBrush x:Key="TabGlyphBrush" Color="#6CB0FF" />
+  <SolidColorBrush x:Key="NavGlyphBrush" Color="#A1A1AB" />
   <SolidColorBrush x:Key="ActivityHoverBrush" Color="#14FFFFFF" />
-  <SolidColorBrush x:Key="LinkBrush" Color="#48A0C7" />
+  <SolidColorBrush x:Key="LinkBrush" Color="#6CB0FF" />
   <SolidColorBrush x:Key="CloseHoverBrush" Color="#F48771" />
   <SolidColorBrush x:Key="SelectionActiveBrush" Color="#22FFFFFF" />
   <SolidColorBrush x:Key="TextSelectionBrush" Color="#DD276782" />
 
   <!-- ===== VS Code 2026 Dark workbench tokens ===== -->
-  <SolidColorBrush x:Key="FocusBorderBrush" Color="#3994BC" />
-  <SolidColorBrush x:Key="DescriptionForegroundBrush" Color="#8C8C8C" />
+  <SolidColorBrush x:Key="FocusBorderBrush" Color="#60A5FA" />
+  <SolidColorBrush x:Key="DescriptionForegroundBrush" Color="#A1A1AB" />
   <SolidColorBrush x:Key="ErrorTextBrush" Color="#F48771" />
-  <SolidColorBrush x:Key="InputBorderBrush" Color="#333536" />
+  <SolidColorBrush x:Key="InputBorderBrush" Color="#3D3E46" />
 
   <!-- Activity bar (modern: translucent active/hover backgrounds) -->
-  <SolidColorBrush x:Key="ActivityBarForegroundBrush" Color="#BFBFBF" />
-  <SolidColorBrush x:Key="ActivityBarInactiveForegroundBrush" Color="#8C8C8C" />
-  <SolidColorBrush x:Key="ActivityBarActiveBackgroundBrush" Color="#313233" />
+  <SolidColorBrush x:Key="ActivityBarForegroundBrush" Color="#E4E4E8" />
+  <SolidColorBrush x:Key="ActivityBarInactiveForegroundBrush" Color="#A1A1AB" />
+  <SolidColorBrush x:Key="ActivityBarActiveBackgroundBrush" Color="#34353C" />
   <SolidColorBrush x:Key="ActivityBarHoverBackgroundBrush" Color="#14FFFFFF" />
-  <SolidColorBrush x:Key="ActivityBarBadgeBackgroundBrush" Color="#307E9F" />
+  <SolidColorBrush x:Key="ActivityBarBadgeBackgroundBrush" Color="#2B6FD6" />
   <SolidColorBrush x:Key="ActivityBarBadgeForegroundBrush" Color="#FFFFFF" />
-  <SolidColorBrush x:Key="SidebarBadgeBackgroundBrush" Color="#307E9F" />
+  <SolidColorBrush x:Key="SidebarBadgeBackgroundBrush" Color="#2B6FD6" />
   <SolidColorBrush x:Key="SidebarBadgeForegroundBrush" Color="#FFFFFF" />
 
   <!-- Title bar (VS Code-style command center pill: translucent tint over the caption strip) -->
   <SolidColorBrush x:Key="TitleBarCommandCenterBackgroundBrush" Color="#14FFFFFF" />
 
   <!-- Side bar -->
-  <SolidColorBrush x:Key="SideBarTitleForegroundBrush" Color="#BFBFBF" />
-  <SolidColorBrush x:Key="SideBarSectionHeaderBackgroundBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="SideBarSectionHeaderForegroundBrush" Color="#BFBFBF" />
-  <SolidColorBrush x:Key="SideBarSectionHeaderBorderBrush" Color="#2A2B2C" />
+  <SolidColorBrush x:Key="SideBarTitleForegroundBrush" Color="#E4E4E8" />
+  <SolidColorBrush x:Key="SideBarSectionHeaderBackgroundBrush" Color="#222328" />
+  <SolidColorBrush x:Key="SideBarSectionHeaderForegroundBrush" Color="#E4E4E8" />
+  <SolidColorBrush x:Key="SideBarSectionHeaderBorderBrush" Color="#2F3036" />
 
   <!-- Editor group header + tabs -->
-  <SolidColorBrush x:Key="EditorGroupHeaderTabsBackgroundBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="EditorGroupActiveBorderBrush" Color="#3994BC" />
-  <SolidColorBrush x:Key="DropZoneHighlightBrush" Color="#263994BC" />
-  <SolidColorBrush x:Key="TabBorderBrush" Color="#2A2B2C" />
-  <SolidColorBrush x:Key="TabActiveBackgroundBrush" Color="#121314" />
-  <SolidColorBrush x:Key="TabActiveForegroundBrush" Color="#BFBFBF" />
-  <SolidColorBrush x:Key="TabActiveBorderTopBrush" Color="#3994BC" />
-  <SolidColorBrush x:Key="TabInactiveBackgroundBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="TabInactiveForegroundBrush" Color="#8C8C8C" />
-  <SolidColorBrush x:Key="TabHoverBackgroundBrush" Color="#202122" />
+  <SolidColorBrush x:Key="EditorGroupHeaderTabsBackgroundBrush" Color="#1C1D21" />
+  <SolidColorBrush x:Key="EditorGroupActiveBorderBrush" Color="#60A5FA" />
+  <SolidColorBrush x:Key="DropZoneHighlightBrush" Color="#2660A5FA" />
+  <SolidColorBrush x:Key="TabBorderBrush" Color="#2F3036" />
+  <SolidColorBrush x:Key="TabActiveBackgroundBrush" Color="#17181B" />
+  <SolidColorBrush x:Key="TabActiveForegroundBrush" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="TabActiveBorderTopBrush" Color="#60A5FA" />
+  <SolidColorBrush x:Key="TabInactiveBackgroundBrush" Color="#1C1D21" />
+  <SolidColorBrush x:Key="TabInactiveForegroundBrush" Color="#A1A1AB" />
+  <SolidColorBrush x:Key="TabHoverBackgroundBrush" Color="#26272C" />
 
   <!-- Panel -->
-  <SolidColorBrush x:Key="PanelTitleActiveBorderBrush" Color="#3994BC" />
-  <SolidColorBrush x:Key="PanelTitleActiveForegroundBrush" Color="#BFBFBF" />
-  <SolidColorBrush x:Key="PanelTitleInactiveForegroundBrush" Color="#8C8C8C" />
+  <SolidColorBrush x:Key="PanelTitleActiveBorderBrush" Color="#60A5FA" />
+  <SolidColorBrush x:Key="PanelTitleActiveForegroundBrush" Color="#E4E4E8" />
+  <SolidColorBrush x:Key="PanelTitleInactiveForegroundBrush" Color="#A1A1AB" />
 
   <!-- Status bar (Dark Modern keeps a dark status bar, unlike the classic blue Dark+) -->
-  <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#191A1B" />
-  <SolidColorBrush x:Key="StatusBarForegroundBrush" Color="#8C8C8C" />
-  <SolidColorBrush x:Key="StatusBarBorderBrush" Color="#2A2B2C" />
-  <SolidColorBrush x:Key="StatusBarItemHoverBackgroundBrush" Color="#323233" />
-  <SolidColorBrush x:Key="StatusBarItemPressedBackgroundBrush" Color="#4B4C4D" />
+  <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#1C1D21" />
+  <SolidColorBrush x:Key="StatusBarForegroundBrush" Color="#A1A1AB" />
+  <SolidColorBrush x:Key="StatusBarBorderBrush" Color="#2F3036" />
+  <SolidColorBrush x:Key="StatusBarItemHoverBackgroundBrush" Color="#33343B" />
+  <SolidColorBrush x:Key="StatusBarItemPressedBackgroundBrush" Color="#44454D" />
   <!-- Status-bar feedback colors tuned to remain legible on the dark neutral surface. -->
   <SolidColorBrush x:Key="StatusBarSuccessBrush" Color="#72C892" />
   <SolidColorBrush x:Key="StatusBarWarningBrush" Color="#E5BA7D" />
   <SolidColorBrush x:Key="StatusBarErrorBrush" Color="#F48771" />
 
   <!-- Menus / overlays / badges -->
-  <SolidColorBrush x:Key="MenuBackgroundBrush" Color="#202122" />
-  <SolidColorBrush x:Key="MenuSelectionBackgroundBrush" Color="#263994BC" />
-  <SolidColorBrush x:Key="QuickInputBackgroundBrush" Color="#191A1B" />
+  <SolidColorBrush x:Key="MenuBackgroundBrush" Color="#2B2C32" />
+  <SolidColorBrush x:Key="MenuSelectionBackgroundBrush" Color="#332B6FD6" />
+  <SolidColorBrush x:Key="QuickInputBackgroundBrush" Color="#2B2C32" />
   <SolidColorBrush x:Key="QuickInputBackdropBrush" Color="#99000000" />
-  <SolidColorBrush x:Key="BadgeBackgroundBrush" Color="#307E9F" />
+  <SolidColorBrush x:Key="BadgeBackgroundBrush" Color="#2B6FD6" />
   <SolidColorBrush x:Key="BadgeForegroundBrush" Color="#FFFFFF" />
 
   <!-- Editor -->
@@ -146,13 +146,13 @@
   <!-- ===== Read-only code editor tokens (VS Code 2026 Dark) ===== -->
   <SolidColorBrush x:Key="CodeLineNumberBrush" Color="#858889" />
   <SolidColorBrush x:Key="CodeLineNumberActiveBrush" Color="#BBBEBF" />
-  <SolidColorBrush x:Key="CodeCurrentLineBrush" Color="#242526" />
-  <SolidColorBrush x:Key="CodeCurrentLineBorderBrush" Color="#2A2B2C" />
+  <SolidColorBrush x:Key="CodeCurrentLineBrush" Color="#1E1F24" />
+  <SolidColorBrush x:Key="CodeCurrentLineBorderBrush" Color="Transparent" />
   <!-- VS Code editor.selectionBackground (#276782dd, WPF ARGB) -->
   <SolidColorBrush x:Key="CodeSelectionBrush" Color="#DD276782" />
   <SolidColorBrush x:Key="CodeSearchMatchBrush" Color="#80276782" />
   <SolidColorBrush x:Key="CodeSearchCurrentMatchBrush" Color="#90276782" />
-  <SolidColorBrush x:Key="CodeFoldMarkerBrush" Color="#2A2B2C" />
+  <SolidColorBrush x:Key="CodeFoldMarkerBrush" Color="#2F3036" />
   <SolidColorBrush x:Key="CodeFoldMarkerForegroundBrush" Color="#8C8C8C" />
   <!-- 折叠栏(vscode-main foldingDecorations 对齐):折叠段半透明背景(选区色 30%)与
        chevron 前景(foldingControlForeground);AvalonEdit 的 "…" 占位走默认正文色。 -->
@@ -205,23 +205,23 @@
 
   <!-- diff viewer tokens (VS Code 2026 Dark palette; Added/Removed 柔和化贴近 EditorBrush
        亮度,保证叠加语法高亮(如 CodeTokenComment 绿)对比度 ≥3.0) -->
-  <SolidColorBrush x:Key="DiffAddedBrush" Color="#26347D39" />
-  <SolidColorBrush x:Key="DiffRemovedBrush" Color="#26C93C37" />
-  <SolidColorBrush x:Key="DiffModifiedBrush" Color="#242526" />
-  <SolidColorBrush x:Key="DiffModifiedBarBrush" Color="#6AB890" />
-  <SolidColorBrush x:Key="DiffAddedIntralineBrush" Color="#4D57AB5A" />
-  <SolidColorBrush x:Key="DiffRemovedIntralineBrush" Color="#4DF47067" />
-  <SolidColorBrush x:Key="DiffHeaderBrush" Color="#242526" />
-  <SolidColorBrush x:Key="DiffAddedTextBrush" Color="#72C892" />
-  <SolidColorBrush x:Key="DiffRemovedTextBrush" Color="#F48771" />
+  <SolidColorBrush x:Key="DiffAddedBrush" Color="#2A3FB950" />
+  <SolidColorBrush x:Key="DiffRemovedBrush" Color="#2AF85149" />
+  <SolidColorBrush x:Key="DiffModifiedBrush" Color="#2B2C32" />
+  <SolidColorBrush x:Key="DiffModifiedBarBrush" Color="#D29922" />
+  <SolidColorBrush x:Key="DiffAddedIntralineBrush" Color="#593FB950" />
+  <SolidColorBrush x:Key="DiffRemovedIntralineBrush" Color="#59F85149" />
+  <SolidColorBrush x:Key="DiffHeaderBrush" Color="#1F2B40" />
+  <SolidColorBrush x:Key="DiffAddedTextBrush" Color="#56D364" />
+  <SolidColorBrush x:Key="DiffRemovedTextBrush" Color="#FF7B72" />
   <SolidColorBrush x:Key="DiffLineNumberBrush" Color="#858889" />
-  <SolidColorBrush x:Key="DiffEditorBorderBrush" Color="#2A2B2C" />
-  <SolidColorBrush x:Key="DiffEditorSashBrush" Color="#333536" />
+  <SolidColorBrush x:Key="DiffEditorBorderBrush" Color="#2F3036" />
+  <SolidColorBrush x:Key="DiffEditorSashBrush" Color="#3D3E46" />
   <SolidColorBrush x:Key="DiffOverviewRailBrush" Color="#0D0E0F" />
   <SolidColorBrush x:Key="DiffOverviewViewportBrush" Color="#66858889" />
-  <SolidColorBrush x:Key="DiffUnchangedRegionBrush" Color="#1B1C1D" />
+  <SolidColorBrush x:Key="DiffUnchangedRegionBrush" Color="#1D1E22" />
   <SolidColorBrush x:Key="DiffPlaceholderForegroundBrush" Color="#858889" />
-  <SolidColorBrush x:Key="DiffToolbarSeparatorBrush" Color="#2A2B2C" />
+  <SolidColorBrush x:Key="DiffToolbarSeparatorBrush" Color="#2F3036" />
 
   <!-- ===== Existing Nornia syntax highlighting palette (intentionally retained) =====
        ThemeHighlightingColorizer maps AvalonEdit fallback HighlightingColor names onto the
@@ -237,6 +237,11 @@
   <SolidColorBrush x:Key="CodeTokenTagBrush" Color="#4FC1FF" />
   <SolidColorBrush x:Key="CodeTokenAttributeBrush" Color="#9CDCFE" />
   <SolidColorBrush x:Key="CodeTokenLinkBrush" Color="#3794FF" />
+  <SolidColorBrush x:Key="CodeTokenControlKeywordBrush" Color="#C586C0" />
+  <SolidColorBrush x:Key="CodeTokenVariableBrush" Color="#9CDCFE" />
+  <SolidColorBrush x:Key="CodeTokenConstantBrush" Color="#4FC1FF" />
+  <SolidColorBrush x:Key="CodeTokenPreprocessorBrush" Color="#C586C0" />
+  <SolidColorBrush x:Key="CodeTokenOperatorBrush" Color="#D4D4D4" />
 
   <!-- ===== Terminal palette (ANSI 16 + defaults + cursor, VS Code Dark+ terminal values) ===== -->
   <SolidColorBrush x:Key="TerminalDefaultForegroundBrush" Color="#CCCCCC" />
@@ -258,4 +263,12 @@
   <SolidColorBrush x:Key="TerminalBrightMagentaBrush" Color="#D670D6" />
   <SolidColorBrush x:Key="TerminalBrightCyanBrush" Color="#29B8DB" />
   <SolidColorBrush x:Key="TerminalBrightWhiteBrush" Color="#E5E5E5" />
+
+  <!-- 系统选中色覆盖:DataGrid/ListBox 默认模板用 SystemColors 的 Highlight/InactiveSelectionHighlight,
+       不覆盖时失焦的选中行会回退为系统浅灰/白底(深色模式下刺眼)。 -->
+  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2B4A7A" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#34353C" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#E4E4E8" />
+  <Color x:Key="{x:Static SystemColors.HighlightColorKey}">#2B4A7A</Color>
 </ResourceDictionary>

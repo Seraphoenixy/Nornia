@@ -145,20 +145,21 @@
       </DockPanel>
     </Border>
     <Border Grid.Row="1" Padding="24,8" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-      <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="240" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <Button Content="用户" Command="{Binding Editor.SelectScopeCommand}" CommandParameter="User" AutomationProperties.Name="编辑用户设置" />
-        <Button Grid.Column="1" Content="工作区" Margin="8,0,0,0" Command="{Binding Editor.SelectScopeCommand}"
+      <!-- 工具条按可用宽度换行:固定列布局在页面窄于 ~770px(窗口最小宽度 + 侧栏)时
+           会把右侧的语言覆盖挤出可视区。WrapPanel 在宽布局保持单行,窄布局自动折行。 -->
+      <WrapPanel x:Name="SettingsFilterBar" Orientation="Horizontal">
+        <Button Content="用户" Command="{Binding Editor.SelectScopeCommand}" CommandParameter="User" AutomationProperties.Name="编辑用户设置" Margin="0,2,0,2" />
+        <Button Content="工作区" Margin="8,2,0,2" Command="{Binding Editor.SelectScopeCommand}"
                 CommandParameter="Workspace" IsEnabled="{Binding Editor.HasWorkspace}" AutomationProperties.Name="编辑工作区设置" />
-        <Button Grid.Column="2" Content="键盘快捷方式" Margin="8,0,0,0" Command="{Binding Editor.ShowKeyboardShortcutsCommand}"
+        <Button Content="键盘快捷方式" Margin="8,2,0,2" Command="{Binding Editor.ShowKeyboardShortcutsCommand}"
                 AutomationProperties.Name="打开键盘快捷方式编辑器" />
         <!-- 搜索框:VM 的 SearchText 过滤(标题/描述/id/关键字 + @modified/@user/@workspace 令牌)早已就绪,
              此前缺的只是输入口。水印用 adorner 风格的叠加 TextBlock。 -->
-        <Grid Grid.Column="3" Margin="16,0,8,0" VerticalAlignment="Center">
+        <Grid Width="240" Margin="16,2,8,2" VerticalAlignment="Center">
           <TextBox Text="{Binding Editor.SearchText, UpdateSourceTrigger=PropertyChanged}"
                    VerticalContentAlignment="Center" AutomationProperties.Name="搜索设置" />
           <TextBlock Text="搜索设置（@modified 只看已修改）" IsHitTestVisible="False" Foreground="{DynamicResource MutedTextBrush}"
-                     VerticalAlignment="Center" Margin="6,0,0,0">
+                     VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
             <TextBlock.Style>
               <Style TargetType="TextBlock">
                 <Setter Property="Visibility" Value="Collapsed" />
@@ -171,29 +172,34 @@
             </TextBlock.Style>
           </TextBlock>
         </Grid>
-        <TextBlock Grid.Column="4" Text="{Binding Editor.ScopeDescription}" Style="{StaticResource CaptionStyle}"
-                   VerticalAlignment="Center" TextWrapping="Wrap" />
-        <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Editor.ScopeDescription}" Style="{StaticResource CaptionStyle}"
+                   MaxWidth="260" TextWrapping="Wrap" Margin="0,2,12,2" VerticalAlignment="Center" />
+        <StackPanel x:Name="LanguageOverridePanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2">
           <TextBlock Text="语言覆盖" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" Margin="0,0,8,0" />
           <ComboBox Width="160" ItemsSource="{Binding Editor.Languages}"
                     SelectedItem="{Binding Editor.SelectedLanguage}" AutomationProperties.Name="设置语言覆盖" />
         </StackPanel>
-      </Grid>
+      </WrapPanel>
     </Border>
-    <Border Grid.Row="2" Margin="24,12" Padding="12" VerticalAlignment="Top" Panel.ZIndex="2"
+    <!-- 冲突提示占据独立行,不再覆盖设置列表首行;快捷键视图下隐藏该提示,避免与返回按钮重叠。 -->
+    <Grid Grid.Row="2" Visibility="{Binding Editor.ShowShortcuts, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+    <Border x:Name="ConflictBanner" Grid.Row="0" Margin="24,12" Padding="12" VerticalAlignment="Top"
             Background="{DynamicResource SideBarBrush}" BorderBrush="{DynamicResource ErrorTextBrush}" BorderThickness="1"
             Visibility="{Binding Editor.HasConflicts, Converter={StaticResource BooleanToVisibilityConverter}}">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <TextBlock Text="设置文件存在同键并发修改，请逐项处理后再保存。" VerticalAlignment="Center"
+                   TextWrapping="Wrap" Margin="0,0,12,0" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
           <Button Content="重新加载" Command="{Binding Editor.ReloadConflictsCommand}" />
           <Button Content="使用磁盘值" Margin="8,0,0,0" Command="{Binding Editor.ReloadConflictsCommand}" />
           <Button Content="保留本地" Margin="8,0,0,0" Command="{Binding Editor.KeepLocalConflictsCommand}" />
           <Button Content="复制差异" Margin="8,0,0,0" Command="{Binding Editor.CopyConflictDiffCommand}" />
         </StackPanel>
-        <TextBlock Text="设置文件存在同键并发修改，请逐项处理后再保存。" VerticalAlignment="Center" />
-      </DockPanel>
+      </Grid>
     </Border>
-    <ListBox Grid.Row="2" ItemsSource="{Binding Editor.View}" BorderThickness="0" Background="Transparent"
+    <ListBox Grid.Row="1" ItemsSource="{Binding Editor.View}" BorderThickness="0" Background="Transparent"
              Padding="24,12" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
              Visibility="{Binding Editor.ShowShortcuts, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
@@ -219,6 +225,7 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
+    </Grid>
     <Grid Grid.Row="2" Visibility="{Binding Editor.ShowShortcuts, Converter={StaticResource BooleanToVisibilityConverter}}">
       <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <Button Content="返回设置" Command="{Binding Editor.ShowSettingsCommand}" Margin="24,12" HorizontalAlignment="Left" />

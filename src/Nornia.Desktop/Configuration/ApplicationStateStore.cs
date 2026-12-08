@@ -27,7 +27,8 @@ public sealed record WorkspaceApplicationState(
     IReadOnlyDictionary<string, EditorReadingState>? ReadingStates = null,
     string? ActiveEditor = null,
     string? ActiveSidebar = null,
-    EditorLayoutState? EditorLayout = null)
+    EditorLayoutState? EditorLayout = null,
+    bool? SearchUseIgnoreFiles = null)
 {
     public IReadOnlyList<string> SafeRecentTabs => RecentTabs ?? [];
     public IReadOnlyDictionary<string, EditorReadingState> SafeReadingStates =>
@@ -66,6 +67,7 @@ public enum ApplicationStateField
     SearchResultsViewMode, ScmLayout,
     LastWorkspace, ActiveSidebar, PanelVisible, PanelMaximized, WorkspaceState,
     WorkspaceRecentTabs, WorkspaceReadingState, WorkspaceActiveEditor, WorkspaceEditorLayout,
+    WorkspaceSearchUseIgnoreFiles,
 }
 
 public sealed record ApplicationStateOperation(ApplicationStateField Field, object? Value,
@@ -345,6 +347,8 @@ public sealed class ApplicationStateStore : IApplicationStateStore, IDisposable
                 workspace with { ActiveEditor = value as string }),
             ApplicationStateField.WorkspaceEditorLayout => ApplyWorkspaceField(state, operation, (workspace, value) =>
                 workspace with { EditorLayout = value as EditorLayoutState }),
+            ApplicationStateField.WorkspaceSearchUseIgnoreFiles => ApplyWorkspaceField(state, operation, (workspace, value) =>
+                workspace with { SearchUseIgnoreFiles = value is bool useIgnoreFiles ? useIgnoreFiles : null }),
             ApplicationStateField.WorkspaceReadingState => ApplyReadingState(state, operation),
             _ => state,
         };

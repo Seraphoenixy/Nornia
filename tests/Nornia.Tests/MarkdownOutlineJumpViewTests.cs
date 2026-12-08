@@ -115,9 +115,8 @@ public sealed class MarkdownOutlineJumpViewTests : IDisposable
             var host = FindFirstScrollViewer(view.MarkdownViewControl);
             var gammaHeading = tab.MarkdownRenderResult!.Headings.Single(h => h.Anchor == "gamma");
             var paragraph = view.MarkdownViewControl.HeadingParagraphsForTest![gammaHeading.DocumentName];
-            // 段落是 ContentElement 没有几何 API,按视图同款方式经零尺寸位置标记取几何。
-            var marker = Assert.IsAssignableFrom<FrameworkElement>(paragraph.Tag);
-            headingTopInViewport = marker.TransformToVisual(host).Transform(new Point(0, 0)).Y;
+            // 段落是 ContentElement 没有几何 API,按视图同款方式经字符矩形取几何。
+            headingTopInViewport = view.MarkdownViewControl.HeadingTopIn(paragraph, host)!.Value;
             hostViewport = host.ViewportHeight;
             hostExtent = host.ExtentHeight;
         });

@@ -42,10 +42,10 @@ public sealed class SearchJumpCenteringTests
                 {
                     view.CodeViewControl.JumpToPosition(1, 1, false);
                     PumpQueue();
-                    Assert.Equal(1, view.CodeViewControl.Editor.TextArea.Caret.Line);
+                    Assert.Equal(1, view.CodeViewControl.CaretLine);
                     (next ? tab.FindNextCommand : tab.FindPreviousCommand).Execute(null);
                     PumpQueue();
-                    Assert.Equal(TargetLine, view.CodeViewControl.Editor.TextArea.Caret.Line);
+                    Assert.Equal(TargetLine, view.CodeViewControl.CaretLine);
                     Assert.True(view.CodeViewControl.CaptureViewState().VerticalOffset > 0);
                 }
                 view.DataContext = null;
@@ -88,19 +88,63 @@ public sealed class SearchJumpCenteringTests
                 PumpQueue();
 
                 var codeView = view.CodeViewControl;
-                var textView = codeView.Editor.TextArea.TextView;
-                lineHeight = Math.Max(1, textView.DefaultLineHeight);
+                lineHeight = Math.Max(1, codeView.LineHeight);
                 // 像素精确居中:目标行顶的像素坐标 - 半视口(容差 1.5 行,覆盖视口高与文本高的小差异)。
-                expectedOffset = Math.Max(0, (TargetLine - 1) * lineHeight - (textView.ActualHeight - lineHeight) / 2);
+                expectedOffset = Math.Max(0, (TargetLine - 1) * lineHeight - (codeView.ViewportActualHeight - lineHeight) / 2);
                 actualOffset = codeView.CaptureViewState().VerticalOffset;
-                caretLine = codeView.Editor.TextArea.Caret.Line;
-                documentLines = codeView.Document.LineCount;
+                caretLine = codeView.CaretLine;
+                documentLines = codeView.LineCount;
             });
 
             Assert.True(caretLine == TargetLine && documentLines > 0 && tabLineCount >= TargetLine,
                 $"跳转未生效: caretLine={caretLine}, documentLines={documentLines}, tabLineCount={tabLineCount}");
             Assert.True(Math.Abs(actualOffset - expectedOffset) <= lineHeight * 1.5,
                 $"搜索结果跳转未居中: 偏移={actualOffset:F1}, 期望(居中)={expectedOffset:F1}");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task SearchResultJump_SelectsMatchTextAndCentersTargetLine()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"nornia-search-select-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "match.txt");
+            var lines = Enumerable.Range(1, 200)
+                .Select(i => i == TargetLine ? "prefix 国科 suffix" : $"line {i}");
+            await File.WriteAllTextAsync(path, string.Join("\n", lines));
+            var tab = new FilePreviewTab(path, TextDocumentDecoder.Instance, CodeFileTypeRegistry.Instance);
+            await tab.LoadAsync();
+
+            string? selected = null;
+            int caretLine = -1;
+            double offset = -1;
+            int lineHeight = 1;
+            WpfStaContext.Run(() =>
+            {
+                var view = new FilePreviewView { DataContext = tab };
+                Layout(view);
+                PumpQueue();
+
+                tab.SelectRange(TargetLine, 8, 2);
+                PumpQueue();
+
+                selected = view.CodeViewControl.SelectedText;
+                caretLine = view.CodeViewControl.CaretLine;
+                offset = view.CodeViewControl.CaptureViewState().VerticalOffset;
+                lineHeight = (int)Math.Max(1, view.CodeViewControl.LineHeight);
+
+                view.DataContext = null;
+            });
+
+            Assert.Equal("国科", selected);
+            Assert.Equal(TargetLine, caretLine);
+            Assert.True(offset > lineHeight * 10, $"选区跳转未滚动到目标行: offset={offset:F1}");
         }
         finally
         {
@@ -118,9 +162,9 @@ public sealed class SearchJumpCenteringTests
         {
             var codeView = new CodeDocumentView();
             codeView.JumpToPosition(120, 1, true);
-            caretAfterPark = codeView.Editor.TextArea.Caret.Line;
+            caretAfterPark = codeView.CaretLine;
             codeView.SourceText = Lines;
-            caretAfterInstall = codeView.Editor.TextArea.Caret.Line;
+            caretAfterInstall = codeView.CaretLine;
 
             // 布局 + 泵,让延迟居中(布局后的 Loaded 槽)落地。
             Layout(codeView);
@@ -128,10 +172,9 @@ public sealed class SearchJumpCenteringTests
             Layout(codeView);
             PumpQueue();
             offset = codeView.CaptureViewState().VerticalOffset;
-            var textView = codeView.Editor.TextArea.TextView;
-            var lineHeight = Math.Max(1, textView.DefaultLineHeight);
+            var lineHeight = Math.Max(1, codeView.LineHeight);
             tolerance = lineHeight * 1.5;
-            expected = Math.Max(0, (TargetLine - 1) * lineHeight - (textView.ActualHeight - lineHeight) / 2);
+            expected = Math.Max(0, (TargetLine - 1) * lineHeight - (codeView.ViewportActualHeight - lineHeight) / 2);
         });
 
         Assert.True(caretAfterPark == 1 && caretAfterInstall == TargetLine,

@@ -63,12 +63,68 @@ public partial class FilePreviewView : UserControl
         FindBox.PreviewKeyDown += OnFindBoxKeyDown;
         GoToLineBox.PreviewKeyDown += OnGoToLineBoxKeyDown;
         CodeView.DocumentChanged += OnCodeDocumentChanged;
-        CodeView.Editor.TextArea.Caret.PositionChanged += (_, _) => UpdatePositionText();
-        CodeView.Editor.TextArea.SelectionChanged += OnCodeSelectionChanged;
+        CodeView.CaretPositionChanged += (_, _) => UpdatePositionText();
+        CodeView.SelectionChanged += OnCodeSelectionChanged;
         // 每次预览渲染完成:分离 Markdig AST(大 AST 不随 FlowDocument 长期驻留),
         // 并在文档就绪后重跑位置恢复(结果赋值时的即时恢复可能仍面对旧/空文档)。
         MarkdownView.RenderCompleted += OnMarkdownRenderCompleted;
+        // 查找浮层宽度跟随源阅读区:拆分编辑器或大纲展开时收窄,内容折行而不越界绘制。
+        SourceSurface.SizeChanged += (_, _) => UpdateFindWidgetWidth();
+        // 转到行工具条跟随整页宽度(上限 420),拆分编辑器时“定位”按钮不被裁掉。
+        SizeChanged += (_, _) => UpdateGoToLineWidth();
+        // 深路径面包屑超过可用宽度时改为右对齐:裁剪左侧旧路径段,保留最深目录与文件名。
+        // 宽度不变但内容变化(换标签、出现符号链)也要重算,因此同时监听布局完成。
+        BreadcrumbHost.SizeChanged += (_, _) => UpdateBreadcrumbAlignment();
+        BreadcrumbBar.LayoutUpdated += (_, _) => UpdateBreadcrumbAlignment();
+        Loaded += (_, _) =>
+        {
+            UpdateFindWidgetWidth();
+            UpdateGoToLineWidth();
+            UpdateBreadcrumbAlignment();
+        };
         UpdateOutlineLayout();
+    }
+
+    /// <summary>面包屑内容宽于可用区域时滚动到右端,裁掉左侧较早的路径段,
+    /// 使最深目录与文件名保持可见;能完整显示时回到左端。</summary>
+    private void UpdateBreadcrumbAlignment()
+    {
+        // 键盘在面包屑内移动时由 WPF 的 BringIntoView 决定可见段,自动滚到右端会与之冲突。
+        if (BreadcrumbBar.IsKeyboardFocusWithin)
+        {
+            return;
+        }
+
+        var target = BreadcrumbScroller.ScrollableWidth > 0.5 ? BreadcrumbScroller.ScrollableWidth : 0;
+        if (Math.Abs(BreadcrumbScroller.HorizontalOffset - target) > 0.5)
+        {
+            BreadcrumbScroller.ScrollToHorizontalOffset(target);
+        }
+    }
+
+    /// <summary>查找部件宽度:宽编辑区上限 360,窄源列收窄到可用宽度(右下留 24px);
+    /// 输入框取首行剩余宽度,计数/按钮/选项在 WrapPanel 内折行。</summary>
+    private void UpdateFindWidgetWidth()
+    {
+        var available = SourceSurface.ActualWidth;
+        if (!double.IsFinite(available) || available <= 0)
+        {
+            return;
+        }
+
+        FindWidget.Width = Math.Clamp(available - 24, 72, 360);
+    }
+
+    /// <summary>转到行工具条宽度:页面内容宽度(左右各留 12),上限 420。</summary>
+    private void UpdateGoToLineWidth()
+    {
+        var available = ActualWidth - 24;
+        if (!double.IsFinite(available) || available <= 0)
+        {
+            return;
+        }
+
+        GoToLinePanel.Width = Math.Clamp(available, 160, 420);
     }
 
     private void OnMarkdownRenderCompleted(object? sender, EventArgs e)
@@ -102,6 +158,7 @@ public partial class FilePreviewView : UserControl
             _tab.ContentUpdating -= OnTabContentUpdating;
             _tab.GoToLineRequested -= OnGoToLineRequested;
             _tab.GoToPositionRequested -= OnGoToPositionRequested;
+            _tab.SelectRangeRequested -= OnSelectRangeRequested;
             _tab.FoldRequested -= OnFoldRequested;
             _tab.SearchMatches.CollectionChanged -= OnSearchMatchesChanged;
             MarkdownView.ScrollChanged -= OnMarkdownScrollChanged;
@@ -111,7 +168,7 @@ public partial class FilePreviewView : UserControl
         _tab = DataContext as FilePreviewTab;
         if (_tab is null)
         {
-            CodeView.UpdateBlame(null, loading: false, truncated: false);
+            CodeView.UpdateBlame(null, loading: false);
             return;
         }
 
@@ -121,19 +178,13 @@ public partial class FilePreviewView : UserControl
         _tab.ContentUpdating += OnTabContentUpdating;
         _tab.GoToLineRequested += OnGoToLineRequested;
         _tab.GoToPositionRequested += OnGoToPositionRequested;
+        _tab.SelectRangeRequested += OnSelectRangeRequested;
         _tab.FoldRequested += OnFoldRequested;
         _tab.SearchMatches.CollectionChanged += OnSearchMatchesChanged;
         MarkdownView.ScrollChanged += OnMarkdownScrollChanged;
         MarkdownView.CurrentHeadingChanged += OnMarkdownCurrentHeadingChanged;
         // 选区查找:查找时从编辑器取当前选区范围;选区变化驱动"所选范围"复选框显隐。
-        _tab.SelectionRangeProvider = () =>
-        {
-            var selection = CodeView.Editor.TextArea.Selection;
-            var segment = selection.SurroundingSegment;
-            return selection.IsEmpty || segment is null
-                ? null
-                : (segment.Offset, segment.Offset + segment.Length);
-        };
+        _tab.SelectionRangeProvider = () => CodeView.GetSelectionOffsets();
         _pendingRestore = _tab.ViewState;
         RestoreMarkdownPosition();
         UpdateBlameMargin();
@@ -169,7 +220,7 @@ public partial class FilePreviewView : UserControl
             return;
         }
 
-        tab.HasTextSelection = !CodeView.Editor.TextArea.Selection.IsEmpty;
+        tab.HasTextSelection = CodeView.HasSelection;
         UpdatePositionText();
     }
 
@@ -237,6 +288,42 @@ public partial class FilePreviewView : UserControl
         _outlineWidth = width;
     }
 
+    private void ScrollActiveOutlineIntoView()
+    {
+        if (!_outlinePanelOpen || _tab is not { HasOutline: true, ActiveSymbolPath: { Count: > 0 } path })
+        {
+            return;
+        }
+
+        // 延迟到 Background:父级 IsExpanded 刚写入,等 TreeViewItem 容器生成后再滚动到位。
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!_outlinePanelOpen || _tab is null || !ReferenceEquals(_tab.ActiveSymbolPath, path))
+            {
+                return;
+            }
+
+            ItemsControl containerOwner = OutlineTree;
+            TreeViewItem? targetItem = null;
+            foreach (var node in path)
+            {
+                if (containerOwner.ItemContainerGenerator.ContainerFromItem(node) is not TreeViewItem item)
+                {
+                    return;
+                }
+
+                targetItem = item;
+                containerOwner = item;
+            }
+
+            if (targetItem is not null && targetItem.ActualHeight > 0)
+            {
+                // 只请求左侧 1px 宽的区域:大纲树已禁用横向滚动,揭示目标只改变纵向偏移。
+                targetItem.BringIntoView(new Rect(0, 0, 1, Math.Min(targetItem.ActualHeight, 32)));
+            }
+        }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
     /// <summary>Documents are replaced asynchronously after DataContext changes; apply folding and
     /// the saved reading position once the new text is actually in the editor.</summary>
     private void OnCodeDocumentChanged(object? sender, EventArgs e)
@@ -271,7 +358,7 @@ public partial class FilePreviewView : UserControl
 
         // 首次加载发布时编辑器里还没有可保存的内容(空文档):此时不得覆盖 _pendingRestore ——
         // 会话恢复出的标签依赖 DataContextChanged 设置的 ViewState 完成惰性恢复。
-        if (CodeView.Document.TextLength == 0 && !_tab.IsLoadFinished)
+        if (CodeView.TextLength == 0 && !_tab.IsLoadFinished)
         {
             return;
         }
@@ -340,8 +427,10 @@ public partial class FilePreviewView : UserControl
         }
 
         // 仅写入逻辑位置,不要因 MarkdownAnchor 变更再触发 ScrollToAnchor:预览此刻就在该标题处,
-        // 回滚跳转会把用户滚动的位置重新居中(弹回开头/跳变)。
+        // 回滚跳转会把用户滚动的位置重新居中(弹回开头/跳变);同时抑制 SideBySide 的
+        // MarkdownHeadingLine -> ScrollToLineSafe 回写,避免滚动时视口被拽回居中。
         _reportingCurrentHeading = true;
+        _markdownPreviewSyncingHeading = true;
         try
         {
             _tab.SetMarkdownHeading(heading?.Anchor, heading?.Line ?? 0);
@@ -349,6 +438,7 @@ public partial class FilePreviewView : UserControl
         finally
         {
             _reportingCurrentHeading = false;
+            _markdownPreviewSyncingHeading = false;
         }
     }
 
@@ -411,6 +501,9 @@ public partial class FilePreviewView : UserControl
                 break;
             case nameof(FilePreviewTab.HasOutline):
                 UpdateOutlineLayout();
+                break;
+            case nameof(FilePreviewTab.ActiveSymbolPath):
+                ScrollActiveOutlineIntoView();
                 break;
             case nameof(FilePreviewTab.MarkdownRenderResult):
                 // 文档就绪后按恢复优先级落位(锚点 → 行号 → 偏移)。
@@ -491,7 +584,7 @@ public partial class FilePreviewView : UserControl
                 CodeView.LineNumbersRelative = _tab.LineNumbersRelative;
                 break;
             case nameof(FilePreviewTab.RulerColumns):
-                CodeView.RulerColumns = _tab.RulerColumns;
+                CodeView.RulerColumns = _tab.RulerColumns ?? [];
                 break;
             case nameof(FilePreviewTab.IsActive) when !_tab.IsActive:
                 // Deactivated tab: save the reading position before the editor is swapped away.
@@ -513,13 +606,11 @@ public partial class FilePreviewView : UserControl
                 }
                 break;
             case nameof(FilePreviewTab.IsFindBarOpen) when _tab.IsFindBarOpen:
-                FindBox.Focus();
-                FindBox.SelectAll();
+                FocusWhenVisible(FindBox);
                 break;
             case nameof(FilePreviewTab.FindFocusRequest):
                 // Ctrl+F 命令重复触发(查找框已打开):IsFindBarOpen 不再变化,靠请求序号重新聚焦。
-                FindBox.Focus();
-                FindBox.SelectAll();
+                FocusWhenVisible(FindBox);
                 break;
             case nameof(FilePreviewTab.IsMarkdown):
                 UpdateMarkdownLayout();
@@ -530,14 +621,27 @@ public partial class FilePreviewView : UserControl
                 UpdateBlameMargin();
                 break;
             case nameof(FilePreviewTab.IsGoToLineBarOpen) when _tab.IsGoToLineBarOpen:
-                GoToLineBox.Focus();
-                GoToLineBox.SelectAll();
+                FocusWhenVisible(GoToLineBox);
                 break;
             case nameof(FilePreviewTab.GoToLineFocusRequest):
-                GoToLineBox.Focus();
-                GoToLineBox.SelectAll();
+                FocusWhenVisible(GoToLineBox);
                 break;
         }
+    }
+
+    /// <summary>Focuses an input that is being shown by a binding: the visibility change is applied
+    /// at DataBind/Render priority, so a synchronous Focus() on a still-collapsed element would be
+    /// dropped (the find bar would open with no caret — typing did nothing).</summary>
+    private void FocusWhenVisible(System.Windows.Controls.TextBox box)
+    {
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+        {
+            if (box.IsVisible)
+            {
+                box.Focus();
+                box.SelectAll();
+            }
+        }));
     }
 
     private void OnSearchMatchesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -580,13 +684,33 @@ public partial class FilePreviewView : UserControl
         JumpToSourcePosition(position.Line, position.Column);
     }
 
-    /// <summary>Shared source navigation for every source document, including Markdown source mode.</summary>
-    private void JumpToSourceLine(int line, bool emphasize = true) =>
+    private void OnSelectRangeRequested(object? sender, (int Line, int Column, int Length) range)
+    {
+        if (_tab?.IsMarkdownRendered == true)
+        {
+            // 渲染模式没有源码文本可选:退回按位置滚动(优先标题锚点)。
+            OnGoToPositionRequested(sender, (range.Line, range.Column));
+            return;
+        }
+
+        CodeView.SelectRange(range.Line, range.Column, range.Length);
+    }
+
+    /// <summary>Shared source navigation for every source document, including Markdown source mode.
+    /// The editor takes keyboard focus so reading keys (arrows/PageUp/PageDown) act on the
+    /// document immediately after a jump from the sidebar, breadcrumb or go-to-line bar.</summary>
+    private void JumpToSourceLine(int line, bool emphasize = true)
+    {
         CodeView.JumpToLine(line, emphasize);
+        CodeView.FocusEditor();
+    }
 
     /// <summary>Shared source navigation preserving the 1-based line and column.</summary>
-    private void JumpToSourcePosition(int line, int column, bool emphasize = true) =>
+    private void JumpToSourcePosition(int line, int column, bool emphasize = true)
+    {
         CodeView.JumpToPosition(line, column, emphasize);
+        CodeView.FocusEditor();
+    }
 
     private void MarkdownView_LinkRequested(object? sender, MarkdownLinkRequest request)
     {
@@ -691,12 +815,13 @@ public partial class FilePreviewView : UserControl
         }
     }
 
-    /// <summary>光标动 → 更新文件预览头部的面包屑符号段。</summary>
+    /// <summary>光标动 → 更新文件预览头部的面包屑符号段。列号参与符号判定:同一行上的
+    /// 相邻声明(字段、枚举成员)按列区分,而不是整行命中首个符号。</summary>
     public void CodeView_CaretLineChanged(object sender, int line)
     {
         if (_tab is not null)
         {
-            _tab.UpdateCaretLine(line);
+            _tab.UpdateCaretLine(line, CodeView.CaretColumn);
         }
     }
 
@@ -709,25 +834,10 @@ public partial class FilePreviewView : UserControl
             return;
         }
 
-        var caret = CodeView.Editor.TextArea.Caret.Position;
-        var selection = CodeView.Editor.TextArea.Selection;
-        var text = caret is { } c ? $"Ln {CodeView.ToGlobalLine(c.Line)}, Col {c.Column}" : string.Empty;
-        var document = CodeView.Editor.Document;
-        if (!selection.IsEmpty && document.TextLength > 0)
+        var text = $"Ln {CodeView.ToGlobalLine(CodeView.CaretLine)}, Col {CodeView.CaretColumn}";
+        if (CodeView.HasSelection && CodeView.TextLength > 0)
         {
-            var segment = selection.SurroundingSegment;
-            var start = segment is null ? -1 : Math.Clamp(segment.Offset, 0, document.TextLength);
-            var end = segment is null
-                ? -1
-                : Math.Clamp(segment.Offset + segment.Length, start, document.TextLength);
-            var chars = start < 0 || end <= start ? 0 : end - start;
-            var lines = 0;
-            if (start >= 0 && end > start)
-            {
-                var startLine = document.GetLineByOffset(start).LineNumber;
-                var endLine = document.GetLineByOffset(end - 1).LineNumber;
-                lines = endLine - startLine + 1;
-            }
+            var (chars, lines) = CodeView.GetSelectionMetrics();
             text += $"  (已选择 {chars} 字符 / {lines} 行)";
         }
 
@@ -826,7 +936,7 @@ public partial class FilePreviewView : UserControl
         }
         else
         {
-            CodeView.Editor.TextArea.Focus();
+            CodeView.FocusEditor();
         }
     }
 
@@ -840,15 +950,14 @@ public partial class FilePreviewView : UserControl
     {
         if (_tab is not { IsBlameVisible: true })
         {
-            CodeView.UpdateBlame(null, loading: false, truncated: false);
+            CodeView.UpdateBlame(null, loading: false);
             return;
         }
 
         var blame = _tab.Blame;
         CodeView.UpdateBlame(
             blame is null ? null : BlameAnnotationLayout.Build(blame),
-            _tab.IsBlameLoading,
-            blame?.Truncated == true);
+            _tab.IsBlameLoading);
     }
 
     /// <summary>Markdown 布局驱动(与大纲栏同模式,列宽/ColumnSpan 必须落在 UI 线程的布局阶段):

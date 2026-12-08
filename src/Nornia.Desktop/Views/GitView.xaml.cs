@@ -42,6 +42,8 @@ public partial class GitView : UserControl
     private GitViewModel? _layoutViewModel;
     private GitChangeItem? _flatChangeReopenCandidate;
     private ListBox? _flatChangeReopenList;
+    private ScmFileNode? _treeChangeReopenCandidate;
+    private ListBox? _treeChangeReopenList;
     // 按钮下拉菜单的"刚关闭"时刻:Click 相对关闭的先后决定它属于打开还是关闭手势
     // (ButtonBase 捕获导致的菜单关闭不触发 Closed 路由事件,只能从 IsOpen 变化捕获)。
     private readonly HashSet<Button> _menuCloseWatched = [];
@@ -363,6 +365,49 @@ public partial class GitView : UserControl
         }
 
         ViewModel.OpenChangeDiffCommand.Execute(candidate);
+    }
+
+    /// <summary>树状布局下文件行的同一补偿:单击已选中的文件行时,列表的 SelectedItem 不变化,
+    /// 该行此前打开的预览 diff 若已被替换/关闭,单击不会重新打开。按下记录原本已选中的文件行,
+    /// 释放仍命中同一行时补发一次打开请求(文件夹行由 FolderRow 的 MouseLeftButtonUp 负责折叠)。</summary>
+    private void TreeChangeList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _treeChangeReopenCandidate = null;
+        _treeChangeReopenList = null;
+        if (sender is not ListBox list
+            || Keyboard.Modifiers != ModifierKeys.None
+            || e.OriginalSource is not DependencyObject source
+            || IsInsideButton(source)
+            || FindAncestor<ListBoxItem>(source) is not { IsSelected: true, DataContext: ScmFileNode node } container
+            || ItemsControl.ItemsControlFromItemContainer(container) != list
+            || !ReferenceEquals(list.SelectedItem, node))
+        {
+            return;
+        }
+
+        _treeChangeReopenCandidate = node;
+        _treeChangeReopenList = list;
+    }
+
+    private void TreeChangeList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var candidate = _treeChangeReopenCandidate;
+        var candidateList = _treeChangeReopenList;
+        _treeChangeReopenCandidate = null;
+        _treeChangeReopenList = null;
+        if (candidate is null
+            || candidate.Change is not { } change
+            || sender is not ListBox list
+            || list != candidateList
+            || e.OriginalSource is not DependencyObject source
+            || FindAncestor<ListBoxItem>(source)?.DataContext is not ScmFileNode releasedNode
+            || !ReferenceEquals(candidate, releasedNode)
+            || ViewModel?.OpenChangeDiffCommand.CanExecute(change) != true)
+        {
+            return;
+        }
+
+        ViewModel.OpenChangeDiffCommand.Execute(change);
     }
 
     // ===== 键盘首字母直跳(type-ahead) =====

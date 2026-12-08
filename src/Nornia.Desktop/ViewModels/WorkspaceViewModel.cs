@@ -31,6 +31,7 @@ public partial class WorkspaceViewModel : PageViewModel
     private bool _suppressSelectionOpen;
     private bool _suppressTreeSelectionOpen;
     private bool _compactFoldersEnabled;
+    private Dictionary<string, bool>? _appliedExcludes;
     private readonly RevisionGate _settingsRevisionGate = new();
 
     // ===== 树自动刷新(文件增删改的结构性监听,VS Code explorer 语义)=====
@@ -168,6 +169,19 @@ public partial class WorkspaceViewModel : PageViewModel
         }
     }
 
+    private static bool ExcludesEqual(
+        IReadOnlyDictionary<string, bool>? previous,
+        IReadOnlyDictionary<string, bool> current)
+    {
+        if (previous is null || previous.Count != current.Count) return false;
+        foreach (var (pattern, enabled) in current)
+        {
+            if (!previous.TryGetValue(pattern, out var old) || old != enabled) return false;
+        }
+
+        return true;
+    }
+
     private void ApplyScopedSettings(SettingsSnapshot snapshot)
     {
         if (!IsSettingsContextCurrent(snapshot.Context)) return;
@@ -178,9 +192,10 @@ public partial class WorkspaceViewModel : PageViewModel
             AreTreeGuidesVisible = snapshot.Effective(BuiltInSettingsCatalog.ExplorerTreeGuides);
             var compactChanged = _compactFoldersEnabled != snapshot.Effective(BuiltInSettingsCatalog.ExplorerCompactFolders);
             _compactFoldersEnabled = snapshot.Effective(BuiltInSettingsCatalog.ExplorerCompactFolders);
-            _statusSource.SetExcludes(snapshot.Effective(BuiltInSettingsCatalog.FilesExclude));
-            // 重载树:排除规则作用于磁盘枚举;紧凑文件夹投影在重建行时读取 _compactFoldersEnabled。
-            _ = RefreshAsync();
+            var excludes = snapshot.Effective(BuiltInSettingsCatalog.FilesExclude);
+            var excludesChanged = !ExcludesEqual(_appliedExcludes, excludes);
+            _appliedExcludes = new Dictionary<string, bool>(excludes, StringComparer.OrdinalIgnoreCase);
+            _statusSource.SetExcludes(excludes);
             if (compactChanged)
             {
                 // 紧凑模式翻转:既有节点(刷新前后缀保活的)的计数缓存必须同步换规则,
@@ -189,7 +204,16 @@ public partial class WorkspaceViewModel : PageViewModel
                 {
                     SetCompactFoldersRecursive(root, _compactFoldersEnabled);
                 }
+            }
 
+            // 只有排除规则变化才需要重扫目录。主题/字号/终端等无关设置变化时不得触碰树,
+            // 否则一次设置提交就会让整棵树重枚举、重绘。
+            if (excludesChanged)
+            {
+                _ = RefreshAsync();
+            }
+            else if (compactChanged)
+            {
                 SyncTreeRows();
             }
         }
@@ -760,9 +784,32 @@ public partial class WorkspaceViewModel : PageViewModel
 
             _fileWatcher.Attach(workspacePath);
             var root = RootNodes[0];
-            DropTreeRecursive(root);
-            root.IsExpanded = true;
-            await root.LoadChildrenAsync();
+            // 手动刷新就地协调已加载目录,保留展开态、选区、行对象与滚动锚点;
+            // 旧实现 DropTreeRecursive 会把整棵树收回根级后重画。
+            if (!root.IsLoaded)
+            {
+                await root.LoadChildrenAsync();
+            }
+
+            if (!IsCurrentGeneration(generation) || RootNodes.Count == 0
+                || !ReferenceEquals(RootNodes[0], root)) return;
+
+            var loadedDirs = new Dictionary<string, WorkspaceNode>(StringComparer.OrdinalIgnoreCase);
+            CollectLoadedDirs(root, loadedDirs);
+            using var throttle = new SemaphoreSlim(8);
+            var reloads = loadedDirs.Values.Select(async node =>
+            {
+                await throttle.WaitAsync();
+                try
+                {
+                    await node.ReconcileChildrenAsync();
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            }).ToArray();
+            await Task.WhenAll(reloads);
             if (!IsCurrentGeneration(generation) || RootNodes.Count == 0
                 || !ReferenceEquals(RootNodes[0], root)) return;
 
@@ -1272,6 +1319,14 @@ public partial class WorkspaceViewModel : PageViewModel
             return false;
         }
 
+        // 收起根目录时先展开,否则目标行不会出现在投影里。
+        var projectionChanged = false;
+        if (!root.IsExpanded)
+        {
+            root.IsExpanded = true;
+            projectionChanged = true;
+        }
+
         var current = root;
         for (var index = 0; index < segments.Length; index++)
         {
@@ -1290,7 +1345,12 @@ public partial class WorkspaceViewModel : PageViewModel
 
             if (index < segments.Length - 1)
             {
-                match.IsExpanded = true;
+                if (!match.IsExpanded)
+                {
+                    match.IsExpanded = true;
+                    projectionChanged = true;
+                }
+
                 current = match;
                 if (!IsCurrentGeneration(generation) || !IsCurrentTreeNode(current)) return false;
             }
@@ -1307,12 +1367,31 @@ public partial class WorkspaceViewModel : PageViewModel
                     _suppressSelectionOpen = false;
                 }
 
-                SyncTreeRows(match);
-                RefreshWatchedDirectories();
+                // 目标行已在投影中且祖先展开态未变:不重建整表,只把选区指回同一行对象。
+                // 活动编辑器切换会频繁走到这里;每次全量同步会让点击文件后树整体重绘。
+                var alreadyProjected = _rowCache.TryGetValue(match, out var row)
+                    && WorkspaceTreeRows.Contains(row);
+                if (projectionChanged || !alreadyProjected)
+                {
+                    SyncTreeRows(match);
+                    RefreshWatchedDirectories();
+                    _rowCache.TryGetValue(match, out row);
+                }
+                else
+                {
+                    _suppressTreeSelectionOpen = true;
+                    try
+                    {
+                        if (!ReferenceEquals(SelectedTreeRow, row)) SelectedTreeRow = row;
+                    }
+                    finally
+                    {
+                        _suppressTreeSelectionOpen = false;
+                    }
+                }
 
-                // 增量同步不再重置列表滚动;显式通知视图把目标行滚入视野(旧整表重建靠选区
-                // 变化隐式滚动,增量更新下选中项可能已可见,需显式 reveal)。
-                if (_rowCache.TryGetValue(match, out var row))
+                // 显式通知视图:目标行可见时视图不再滚动或重绘,不可见时滚入视野。
+                if (row is not null)
                 {
                     RevealRowRequested?.Invoke(row);
                 }

@@ -332,31 +332,55 @@ public static partial class GitDiffParser
 
     public static GitFileDiff Parse(string output, string path, bool staged = false)
     {
-        var lines = output.Split(['\r', '\n'], StringSplitOptions.None);
+        // 只按 \n 切行并剥掉行尾那一个 \r(CRLF 终止符),与流式解析一致;裸 \r 属于行内容。
+        // 此前按 \r 也切,内容里的裸 \r 会把一行拆成两段,后一段的首字符被误当成 +/-/空格 前缀。
+        var lines = output.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            if (lines[index].EndsWith('\r'))
+            {
+                lines[index] = lines[index][..^1];
+            }
+        }
+
         var hunks = new List<GitDiffHunk>();
-        var isBinary = lines.Any(line =>
+        // 元数据只看第一个 hunk 之前的扩展头,内容行(如被删的 "-- x" = "--- x")不参与判定。
+        var headerLines = lines.TakeWhile(line => !line.StartsWith("@@ ", StringComparison.Ordinal)).ToArray();
+        var isBinary = headerLines.Any(line =>
             line.StartsWith("Binary files ", StringComparison.Ordinal)
             || line.StartsWith("GIT binary patch", StringComparison.Ordinal));
-        var isNewFile = lines.Any(line =>
+        var isNewFile = headerLines.Any(line =>
             line.StartsWith("new file mode", StringComparison.Ordinal)
             || string.Equals(line, "--- /dev/null", StringComparison.Ordinal));
 
         if (isBinary)
         {
-            return new GitFileDiff(path, ExtractOldPath(lines), staged, IsBinary: true, isNewFile, hunks);
+            return new GitFileDiff(path, ExtractOldPath(headerLines), staged, IsBinary: true, isNewFile, hunks);
         }
 
-        string? oldPath = ExtractOldPath(lines);
+        string? oldPath = ExtractOldPath(headerLines);
         List<GitDiffLine>? currentHunkLines = null;
         var oldLineNumber = 0;
         var newLineNumber = 0;
         var oldStart = 0;
         var newStart = 0;
+        var oldRemaining = 0;
+        var newRemaining = 0;
 
         foreach (var line in lines)
         {
             if (line.Length == 0)
             {
+                // diff.suppressBlankEmpty:空上下文行输出为完全空行;两侧都还有声明行数时它是内容。
+                if (currentHunkLines is not null && oldRemaining > 0 && newRemaining > 0)
+                {
+                    currentHunkLines.Add(new GitDiffLine(GitDiffLineKind.Context, oldLineNumber, newLineNumber, string.Empty));
+                    oldLineNumber++;
+                    newLineNumber++;
+                    oldRemaining--;
+                    newRemaining--;
+                }
+
                 continue;
             }
 
@@ -378,6 +402,8 @@ public static partial class GitDiffParser
                 newStart = int.Parse(match.Groups["newStart"].Value);
                 oldLineNumber = oldStart;
                 newLineNumber = newStart;
+                oldRemaining = match.Groups["oldCount"].Success ? int.Parse(match.Groups["oldCount"].Value) : 1;
+                newRemaining = match.Groups["newCount"].Success ? int.Parse(match.Groups["newCount"].Value) : 1;
                 currentHunkLines = [];
                 currentHunkLines.Add(new GitDiffLine(GitDiffLineKind.HunkHeader, null, null, line.TrimEnd()));
                 continue;
@@ -393,15 +419,19 @@ public static partial class GitDiffParser
                 case '+':
                     currentHunkLines.Add(new GitDiffLine(GitDiffLineKind.Added, null, newLineNumber, line[1..]));
                     newLineNumber++;
+                    newRemaining--;
                     break;
                 case '-':
                     currentHunkLines.Add(new GitDiffLine(GitDiffLineKind.Removed, oldLineNumber, null, line[1..]));
                     oldLineNumber++;
+                    oldRemaining--;
                     break;
                 case ' ':
                     currentHunkLines.Add(new GitDiffLine(GitDiffLineKind.Context, oldLineNumber, newLineNumber, line[1..]));
                     oldLineNumber++;
                     newLineNumber++;
+                    oldRemaining--;
+                    newRemaining--;
                     break;
                 case '\\':
                     currentHunkLines.Add(new GitDiffLine(GitDiffLineKind.Notice, null, null, line));
@@ -470,6 +500,9 @@ public sealed partial class GitDiffStreamParser(string path, bool staged)
     private string? _oldPath;
     // 跨块未完成行(D9):只有块边界截断行才持有内容;整行消费后立即置空。
     private string _pendingLine = string.Empty;
+    // hunk 头声明的两侧剩余行数:用来识别 suppressBlankEmpty 输出的空上下文行。
+    private int _oldRemaining;
+    private int _newRemaining;
 
     [GeneratedRegex("^@@ -(?<oldStart>\\d+)(?:,(?<oldCount>\\d+))? \\+(?<newStart>\\d+)(?:,(?<newCount>\\d+))? @@(?<header>.*)$")]
     private static partial Regex StreamHunkRegex();
@@ -566,8 +599,11 @@ public sealed partial class GitDiffStreamParser(string path, bool staged)
             return;
         }
 
-        if (line.StartsWith("new file mode".AsSpan(), StringComparison.Ordinal) || line == "--- /dev/null".AsSpan()) _isNewFile = true;
-        if (line.StartsWith("--- ".AsSpan(), StringComparison.Ordinal) && line != "--- /dev/null".AsSpan())
+        // 扩展头(new file mode / --- / +++)只出现在第一个 hunk 之前。进入 hunk 后以 "--- "
+        // 开头的行是内容:一条被删除的 "-- 注释"(SQL/Lua/Haskell)在 diff 里就是 "--- 注释",
+        // 不能当成旧路径头去覆盖元数据。
+        if (!_inHunk && (line.StartsWith("new file mode".AsSpan(), StringComparison.Ordinal) || line == "--- /dev/null".AsSpan())) _isNewFile = true;
+        if (!_inHunk && line.StartsWith("--- ".AsSpan(), StringComparison.Ordinal) && line != "--- /dev/null".AsSpan())
         {
             var candidate = line[4..];
             _oldPath = candidate.StartsWith("a/".AsSpan(), StringComparison.Ordinal) ? candidate[2..].ToString() : candidate.ToString();
@@ -583,16 +619,33 @@ public sealed partial class GitDiffStreamParser(string path, bool staged)
             var oldCount = match.Groups["oldCount"].Success ? int.Parse(match.Groups["oldCount"].Value, CultureInfo.InvariantCulture) : 1;
             var newCount = match.Groups["newCount"].Success ? int.Parse(match.Groups["newCount"].Value, CultureInfo.InvariantCulture) : 1;
             _inHunk = true;
+            _oldRemaining = oldCount;
+            _newRemaining = newCount;
             events.Add(new GitDiffHunkEvent(_oldLine, oldCount, _newLine, newCount, header));
             return;
         }
 
-        if (!_inHunk || line.IsEmpty) return;
+        if (!_inHunk) return;
+        if (line.IsEmpty)
+        {
+            // 开了 diff.suppressBlankEmpty 的 git 把"空的上下文行"输出成完全空行(没有前导空格)。
+            // 按 hunk 头声明的剩余行数判断:两侧都还有行没读完时,它就是一条空上下文行,
+            // 不能丢弃——丢了会让该 hunk 后续所有行号整体偏移。
+            if (_oldRemaining > 0 && _newRemaining > 0)
+            {
+                _oldRemaining--;
+                _newRemaining--;
+                events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Context, _oldLine++, _newLine++, string.Empty)));
+            }
+
+            return;
+        }
+
         switch (line[0])
         {
-            case '+': events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Added, null, _newLine++, line[1..].ToString()))); break;
-            case '-': events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Removed, _oldLine++, null, line[1..].ToString()))); break;
-            case ' ': events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Context, _oldLine++, _newLine++, line[1..].ToString()))); break;
+            case '+': _newRemaining--; events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Added, null, _newLine++, line[1..].ToString()))); break;
+            case '-': _oldRemaining--; events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Removed, _oldLine++, null, line[1..].ToString()))); break;
+            case ' ': _oldRemaining--; _newRemaining--; events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Context, _oldLine++, _newLine++, line[1..].ToString()))); break;
             case '\\': events.Add(new GitDiffLineEvent(new GitDiffLine(GitDiffLineKind.Notice, null, null, line.ToString()))); break;
         }
     }

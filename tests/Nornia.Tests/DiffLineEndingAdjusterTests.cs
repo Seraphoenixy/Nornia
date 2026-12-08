@@ -111,14 +111,52 @@ public sealed class DiffLineEndingAdjusterTests
     }
 
     [Fact]
-    public void UnpairedLines_NeverCollapse()
+    public void PureDeletionBeforeEolOnlyPair_KeepsDeletion_AndCollapsesOnlyTheIdenticalLine()
     {
-        var lines = new[] { Rem("a", 1), Rem("b", 2), Add("b", 2) };
+        // -a / -b / +b:a 是真删除,b 只是行尾状态变化(文字相同)→ 保留 -a,b 折叠为上下文。
+        var adjusted = DiffLineEndingAdjuster.AdjustLines([Rem("a", 1), Rem("b", 2), Add("b", 1)]);
 
-        // 按序配对 (a,b) 文字不同 → 不折叠,避免把纯删除误判为“没变”。
-        Assert.Same(lines, DiffLineEndingAdjuster.AdjustLines(lines));
+        Assert.Equal(
+            [GitDiffLineKind.Removed, GitDiffLineKind.Context],
+            adjusted.Select(line => line.Kind).ToArray());
+        Assert.Equal("a", adjusted[0].Text);
+        Assert.Equal("b", adjusted[1].Text);
+        Assert.Equal(2, adjusted[1].OldLineNumber);
+        Assert.Equal(1, adjusted[1].NewLineNumber);
     }
 
+    [Fact]
+    public void LineEndingConversionWithEdit_KeepsFileOrder()
+    {
+        // 整文件 CRLF→LF(每行都成了 删+增)并顺带改了 b:折叠后必须保持文件真实顺序
+        // a, -b, +b2, c, d——旧实现按下标配对,把 c/d 的上下文排到了 +b2 之前。
+        var adjusted = DiffLineEndingAdjuster.AdjustLines(
+        [
+            Rem("a", 1), Rem("b", 2), Rem("c", 3), Rem("d", 4),
+            Add("a", 1), Add("b2", 2), Add("c", 3), Add("d", 4),
+        ]);
+
+        Assert.Equal(
+            [GitDiffLineKind.Context, GitDiffLineKind.Removed, GitDiffLineKind.Added, GitDiffLineKind.Context, GitDiffLineKind.Context],
+            adjusted.Select(line => line.Kind).ToArray());
+        Assert.Equal(["a", "b", "b2", "c", "d"], adjusted.Select(line => line.Text).ToArray());
+        // 新文件行号沿显示顺序单调递增(1,2,3,4),旧文件行号同理。
+        Assert.Equal([1, 2, 3, 4], adjusted.Where(line => line.NewLineNumber is not null).Select(line => line.NewLineNumber!.Value).ToArray());
+        Assert.Equal([1, 2, 3, 4], adjusted.Where(line => line.OldLineNumber is not null).Select(line => line.OldLineNumber!.Value).ToArray());
+    }
+
+    [Fact]
+    public void NoticeFollowsItsOwnerLine_AfterReordering()
+    {
+        // 旧文件最后一行没有换行符(-b + 提示),新文件有:b 折叠为上下文,提示仍紧随其后;
+        // 同区域里真实修改的 x→X 不受影响。
+        var adjusted = DiffLineEndingAdjuster.AdjustLines(
+            [Rem("x", 1), Rem("b", 2), Notice(), Add("X", 1), Add("b", 2)]);
+
+        Assert.Equal(
+            [GitDiffLineKind.Removed, GitDiffLineKind.Added, GitDiffLineKind.Context, GitDiffLineKind.Notice],
+            adjusted.Select(line => line.Kind).ToArray());
+    }
     [Fact]
     public void AllAddedHunk_Untouched()
     {

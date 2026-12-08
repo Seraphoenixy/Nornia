@@ -18,8 +18,11 @@ public enum CodeOutlineKind
     /// <summary>Brace-delimited languages without a dedicated compiler parser.</summary>
     Brace,
 
-    /// <summary>Whitespace-delimited structures such as Python and YAML.</summary>
+    /// <summary>Whitespace-delimited structures such as YAML.</summary>
     Indentation,
+
+    /// <summary>Python class/function definitions (indentation-based, definitions only).</summary>
+    Python,
 
     /// <summary>Markdown heading tree.</summary>
     Markdown,

@@ -112,6 +112,29 @@ public sealed class GitServiceTests
         Assert.Equal(commits[2].Hash, commits[1].ParentList.Single());
     }
 
+    [Theory]
+    [InlineData("fatal: your current branch 'main' does not have any commits yet")]
+    [InlineData("fatal: bad default revision 'HEAD'")]
+    public async Task GetLogAsync_UnbornBranch_ReturnsEmptyHistory(string standardError)
+    {
+        // `git init` 后的分支没有提交:git log 的失败是空历史状态,不是读取错误。
+        var runner = new FakeProcessRunner((_, _) =>
+            new Nornia.Core.Models.ProcessResult(128, string.Empty, standardError));
+
+        var commits = await new GitService(runner).GetLogAsync(@"C:\repo");
+
+        Assert.Empty(commits);
+    }
+
+    [Fact]
+    public async Task GetLogAsync_OtherFailure_Throws()
+    {
+        var runner = new FakeProcessRunner((_, _) =>
+            new Nornia.Core.Models.ProcessResult(128, string.Empty, "fatal: not a git repository"));
+
+        await Assert.ThrowsAsync<GitOperationException>(() => new GitService(runner).GetLogAsync(@"C:\repo"));
+    }
+
     [Fact]
     public async Task GetDiffAsync_UsesCachedVariantWhenStaged()
     {

@@ -68,7 +68,22 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="筛选" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-              <TextBox Width="200" Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" ToolTip="按名称或 Package ID 筛选当前列表" />
+              <Grid Width="200">
+                <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="按名称或 Package ID 筛选当前列表" />
+                <TextBlock Text="按名称或 Package ID 筛选" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding FilterText}" Value="">
+                          <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
             </StackPanel>
             <WrapPanel Grid.Column="1" Style="{StaticResource ToolbarActionsStyle}">
               <Button Content="卸载所选" Command="{Binding UninstallCommand}" ToolTip="选择已安装软件包后可卸载；执行前会确认" Style="{StaticResource DangerButton}" />
@@ -90,7 +105,22 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="筛选" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-              <TextBox Width="200" Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" ToolTip="按名称或 Package ID 筛选当前列表" />
+              <Grid Width="200">
+                <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="按名称或 Package ID 筛选当前列表" />
+                <TextBlock Text="按名称或 Package ID 筛选" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding FilterText}" Value="">
+                          <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
             </StackPanel>
             <WrapPanel Grid.Column="1" Style="{StaticResource ToolbarActionsStyle}">
               <Button Content="全部升级" Command="{Binding UpgradeAllCommand}" Style="{StaticResource PrimaryButton}" ToolTip="升级所有存在可用更新的软件包" />
@@ -111,7 +141,22 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="搜索" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-              <TextBox Width="260" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" ToolTip="输入软件名称或关键词" />
+              <Grid Width="260">
+                <TextBox Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="输入软件名称或关键词" />
+                <TextBlock Text="输入软件名称或关键词" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                          <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
               <Button Content="搜索" Command="{Binding SearchCommand}" Style="{StaticResource PrimaryButton}" ToolTip="搜索 Windows Package Manager 软件源" Margin="{StaticResource GapLeftSm}" />
             </StackPanel>
             <WrapPanel Grid.Column="1" Style="{StaticResource ToolbarActionsStyle}">

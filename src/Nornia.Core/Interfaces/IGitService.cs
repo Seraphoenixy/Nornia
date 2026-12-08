@@ -298,4 +298,15 @@ public interface IGitService
 
     /// <summary>Reads the diff of one file within a specific commit.</summary>
     Task<GitFileDiff?> GetCommitFileDiffAsync(string repositoryPath, string commitHash, string path, CancellationToken cancellationToken = default);
+
+    /// <summary>Reads the text of one file at a git tree-ish/index spec (e.g. <c>HEAD</c>,
+    /// <c>:0</c>, or a commit hash), returning <see langword="null"/> when the object does not
+    /// exist, contains NUL bytes, or exceeds <paramref name="maxBytes"/>.</summary>
+    Task<string?> GetFileContentAtSpecAsync(
+        string repositoryPath,
+        string gitSpec,
+        string path,
+        int maxBytes = 2 * 1024 * 1024,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
 }

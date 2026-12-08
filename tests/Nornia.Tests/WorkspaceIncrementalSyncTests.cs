@@ -122,6 +122,56 @@ public sealed class WorkspaceIncrementalSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task RevealNodeAsync_AlreadyProjectedRow_DoesNotResyncTheWholeTree()
+    {
+        var viewModel = await CreateAsync();
+        Assert.True(await viewModel.RevealNodeAsync("src/A.cs"));
+        var fullSyncs = viewModel.FullSyncCount;
+        WorkspaceTreeRow? revealed = null;
+        viewModel.RevealRowRequested += row => revealed = row;
+
+        Assert.True(await viewModel.RevealNodeAsync("src/A.cs"));
+
+        Assert.Equal(fullSyncs, viewModel.FullSyncCount);
+        Assert.NotNull(revealed);
+    }
+
+    [Fact]
+    public async Task RevealNodeAsync_ProjectedSiblingRow_SelectsWithoutResync()
+    {
+        var viewModel = await CreateAsync();
+        Assert.True(await viewModel.RevealNodeAsync("src/A.cs"));
+        var fullSyncs = viewModel.FullSyncCount;
+
+        Assert.True(await viewModel.RevealNodeAsync("src/B.cs"));
+
+        Assert.Equal(fullSyncs, viewModel.FullSyncCount);
+        Assert.Equal("B.cs", viewModel.SelectedTreeRow?.Node.Name);
+        Assert.True(viewModel.WorkspaceTreeRows.First(row => row.Node.Name == "B.cs").Node.IsSelected);
+    }
+
+    [Fact]
+    public async Task RefreshCommand_PreservesExpansionSelectionAndRowObjects()
+    {
+        var viewModel = await CreateAsync();
+        await viewModel.ToggleTreeFolderCommand.ExecuteAsync(FolderRow(viewModel, "src"));
+        Assert.True(await viewModel.RevealNodeAsync("src/A.cs"));
+        var aRow = viewModel.WorkspaceTreeRows.Single(row => row.Node.Name == "A.cs");
+        var srcRow = FolderRow(viewModel, "src");
+        Assert.Same(aRow, viewModel.SelectedTreeRow);
+
+        File.WriteAllText(Path.Combine(_workspacePath, "src", "C.cs"), "c");
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+
+        var src = viewModel.RootNodes[0].Children.First(child => child.Name == "src");
+        Assert.True(src.IsExpanded);
+        Assert.Same(aRow, viewModel.WorkspaceTreeRows.Single(row => row.Node.Name == "A.cs"));
+        Assert.Same(srcRow, FolderRow(viewModel, "src"));
+        Assert.Contains(viewModel.WorkspaceTreeRows, row => row.Node.Name == "C.cs");
+        Assert.Same(aRow, viewModel.SelectedTreeRow);
+    }
+
+    [Fact]
     public async Task ExpandAll_ParallelExpandsWholeTreeAndProjectsRows()
     {
         var deep = Path.Combine(_workspacePath, "deep", "deeper");
@@ -142,7 +192,7 @@ public sealed class WorkspaceIncrementalSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_ReplacesRowsButKeepsTheCollectionIncremental()
+    public async Task Refresh_ReusesRowsAndKeepsTheCollectionIncremental()
     {
         var viewModel = await CreateAsync();
         var srcRow = FolderRow(viewModel, "src");
@@ -152,14 +202,14 @@ public sealed class WorkspaceIncrementalSyncTests : IDisposable
 
         await viewModel.RefreshCommand.ExecuteAsync(null);
 
-        // Refresh drops and reloads nodes: the root node is the same instance, so its row survives.
+        // 刷新就地协调:展开态与存活行对象保持,投影不整表重建。
         Assert.Same(rootRow, viewModel.WorkspaceTreeRows[0]);
-        // Dropped file rows must not linger in the projection.
-        Assert.DoesNotContain(viewModel.WorkspaceTreeRows, row => ReferenceEquals(row, aRow));
+        Assert.Same(srcRow, FolderRow(viewModel, "src"));
+        Assert.Same(aRow, viewModel.WorkspaceTreeRows.Single(row => row.Node.Name == "A.cs"));
     }
 
     [Fact]
-    public async Task Refresh_ResetsExpansionState_FirstChevronClickExpandsInOneClick()
+    public async Task Refresh_PreservesExpansionAndOneClickCollapses()
     {
         var viewModel = await CreateAsync();
         var srcRow = FolderRow(viewModel, "src");
@@ -168,22 +218,17 @@ public sealed class WorkspaceIncrementalSyncTests : IDisposable
 
         await viewModel.RefreshCommand.ExecuteAsync(null);
 
-        // 刷新后子节点是新实例:展开态必须同步重置(RefreshAsync 契约 "Expansion state resets for
-        // the refreshed subtree"),且 chevron 绑定(行 IsExpanded)与投影一致——两者都显示折叠。
-        // 旧行为遗留 IsExpanded=true 但无子行,第一次点击只翻转空展开(delta=0,无可见变化),
-        // 用户需点两次才真正展开。
+        // 刷新后展开态与投影一致;点击一次即折叠,不会出现空展开需要第二次点击。
         var srcNode = viewModel.RootNodes[0].Children.Single(child => child.Name == "src");
-        Assert.False(srcNode.IsExpanded);
+        Assert.True(srcNode.IsExpanded);
         var srcRowAfterRefresh = FolderRow(viewModel, "src");
-        Assert.False(srcRowAfterRefresh.IsExpanded);
-        Assert.DoesNotContain(viewModel.WorkspaceTreeRows, row => row.Node.Name == "A.cs");
+        Assert.True(srcRowAfterRefresh.IsExpanded);
+        Assert.Contains(viewModel.WorkspaceTreeRows, row => row.Node.Name == "A.cs");
 
-        // 刷新后的第一次点击必须直接展开(加载 + 投影),无需第二次点击。
         await viewModel.ToggleTreeFolderCommand.ExecuteAsync(srcRowAfterRefresh);
 
-        Assert.True(srcNode.IsExpanded);
-        Assert.Contains(viewModel.WorkspaceTreeRows, row => row.Node.Name == "A.cs");
-        Assert.Contains(viewModel.WorkspaceTreeRows, row => row.Node.Name == "B.cs");
+        Assert.False(srcNode.IsExpanded);
+        Assert.DoesNotContain(viewModel.WorkspaceTreeRows, row => row.Node.Name == "A.cs");
     }
 
     [Fact]

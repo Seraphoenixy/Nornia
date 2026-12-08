@@ -57,7 +57,7 @@ public static class UiFontService
         // measurement tokens (row/control heights that follow the scale — VS Code default density: title/tab 35, status/compact row 22)
         ["SizeRowSm"] = 22,
         ["SizeRowCompact"] = 22,
-        ["SizeTableRow"] = 22,
+        ["SizeTableRow"] = 32,
         ["SizeRowMd"] = 26,
         ["SizeControlMd"] = 24,
         ["SizeStatusBar"] = 28, // 合并文档状态段后加高(原 22,VS Code 默认密度)

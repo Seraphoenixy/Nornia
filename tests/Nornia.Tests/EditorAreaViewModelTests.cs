@@ -247,6 +247,144 @@ public sealed class EditorAreaViewModelTests : IDisposable
         Assert.Equal(initialRequests, git.DiffRequests.Count);
     }
 
+    private static GitFileDiff SideDiff(string path, bool staged, bool untracked, string added) => new(
+        path,
+        null,
+        staged,
+        false,
+        untracked,
+        [
+            new GitDiffHunk(0, 0, 1, 1, "@@ -0,0 +1 @@",
+            [
+                new GitDiffLine(GitDiffLineKind.Added, null, 1, added)
+            ])
+        ]);
+
+    [Fact]
+    public async Task DiffTab_RefreshIfChanged_CoalescesOverlappingChecks()
+    {
+        var git = new FakeGitService { DiffResult = SampleDiff() };
+        var tab = new DiffTab(git, new GitDiffRequest(@"C:\repo", "src/A.cs", false, false),
+            new FakeUiLogService(), new FakeClipboardService());
+        await tab.LoadAsync();
+
+        var revisionRequests = git.DiffRevisionRequests.Count;
+        var diffRequests = git.DiffRequests.Count;
+        git.DiffRevision = "revision-2";
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        git.DiffRevisionGate = gate;
+
+        // 文件监视器与仓库监视器会对同一次保存先后发起刷新:第二个调用在第一个在途时
+        // 只登记待复查,不得并行发起第二次修订查询。
+        var first = tab.RefreshIfChangedAsync();
+        var second = tab.RefreshIfChangedAsync();
+        Assert.True(second.IsCompleted);
+        Assert.Equal(revisionRequests + 1, git.DiffRevisionRequests.Count);
+
+        git.DiffRevisionGate = null;
+        gate.SetResult();
+        await first;
+
+        // 合并后的复查只产生一次完整重载。
+        Assert.Equal(diffRequests + 1, git.DiffRequests.Count);
+    }
+
+    [Fact]
+    public async Task DiffTab_StatusSideChange_SwitchesUntrackedToStagedAndReloads()
+    {
+        var git = new FakeGitService
+        {
+            DiffResultBySide = new()
+            {
+                [(false, true)] = SideDiff("notes/todo.txt", staged: false, untracked: true, "draft"),
+                [(true, false)] = SideDiff("notes/todo.txt", staged: true, untracked: false, "staged"),
+            }
+        };
+        var tab = new DiffTab(git, new GitDiffRequest(@"C:\repo", "notes/todo.txt", false, true),
+            new FakeUiLogService(), new FakeClipboardService());
+        await tab.LoadAsync();
+        Assert.Equal("未跟踪", tab.SourceLabel);
+        var requests = git.DiffRequests.Count;
+        var notified = new List<string?>();
+        tab.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+
+        // 外部 git add 后:未跟踪内容仍是完整文件,空 diff 回退不会触发;只有状态推送能把
+        // 标签切到已暂存侧并重载。
+        await tab.ApplyRepositoryStatusAsync(staged: true, untracked: false,
+            new GitFileChange("notes/todo.txt", GitChangeStatus.Added, GitChangeStatus.Unmodified,
+                HeadBlobId: "head-1", IndexBlobId: "index-1"));
+
+        Assert.Equal("已暂存", tab.SourceLabel);
+        Assert.Equal(DiffTabStatus.Staged, tab.TabStatus);
+        Assert.Contains(nameof(DiffTab.TabStatusMarker), notified); // 标签条状态标记随侧别刷新
+        Assert.Equal(requests + 1, git.DiffRequests.Count);
+        Assert.Contains(tab.DiffLines, line => line.Text == "staged");
+    }
+
+    [Fact]
+    public async Task RepositoryStatus_SwitchesOpenUntrackedDiffToStaged()
+    {
+        var git = new FakeGitService
+        {
+            DiffResultBySide = new()
+            {
+                [(false, true)] = SideDiff("notes/todo.txt", staged: false, untracked: true, "draft"),
+                [(true, false)] = SideDiff("notes/todo.txt", staged: true, untracked: false, "staged"),
+            }
+        };
+        var editor = new EditorAreaViewModel(git, new FakeUiLogService());
+        await editor.OpenDiffAsync(new GitDiffRequest(@"C:\repo", "notes/todo.txt", false, true));
+        var diff = Assert.IsType<DiffTab>(editor.SelectedTab);
+        Assert.Equal("未跟踪", diff.SourceLabel);
+
+        var status = new GitRepositoryStatus(
+            IsRepository: true, Branch: "main", Upstream: null, AheadCount: 0, BehindCount: 0,
+            StagedChanges:
+            [
+                new GitFileChange("notes/todo.txt", GitChangeStatus.Added, GitChangeStatus.Unmodified,
+                    HeadBlobId: "head-1", IndexBlobId: "index-1")
+            ],
+            UnstagedChanges: []);
+
+        await editor.ApplyRepositoryStatusAsync(@"C:\repo", status);
+
+        Assert.Equal("已暂存", diff.SourceLabel);
+        Assert.Contains(diff.DiffLines, line => line.Text == "staged");
+    }
+
+    [Fact]
+    public async Task RepositoryStatus_IndexChange_RefreshesOpenDiffWithoutSideChange()
+    {
+        var git = new FakeGitService
+        {
+            DiffResultBySide = new()
+            {
+                [(false, false)] = SideDiff("src/A.cs", staged: false, untracked: false, "before"),
+            }
+        };
+        var editor = new EditorAreaViewModel(git, new FakeUiLogService());
+        await editor.OpenDiffAsync(new GitDiffRequest(@"C:\repo", "src/A.cs", false, false));
+        var diff = Assert.IsType<DiffTab>(editor.SelectedTab);
+        Assert.Contains(diff.DiffLines, line => line.Text == "before");
+
+        // 内部暂存一部分内容:侧别仍是未暂存,但 index blob 变了 → 修订比较后重载。
+        git.DiffResultBySide[(false, false)] = SideDiff("src/A.cs", staged: false, untracked: false, "after");
+        git.DiffRevision = "revision-2";
+        var status = new GitRepositoryStatus(
+            IsRepository: true, Branch: "main", Upstream: null, AheadCount: 0, BehindCount: 0,
+            StagedChanges: [],
+            UnstagedChanges:
+            [
+                new GitFileChange("src/A.cs", GitChangeStatus.Unmodified, GitChangeStatus.Modified,
+                    HeadBlobId: "head-2", IndexBlobId: "index-2")
+            ]);
+
+        await editor.ApplyRepositoryStatusAsync(@"C:\repo", status);
+
+        Assert.Contains(diff.DiffLines, line => line.Text == "after");
+        Assert.DoesNotContain(diff.DiffLines, line => line.Text == "before");
+    }
+
     [Fact]
     public async Task DiffTab_HunkOperation_ReloadsAndRaisesMutationEvent()
     {

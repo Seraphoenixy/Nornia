@@ -132,10 +132,11 @@ public sealed class ScopedSettingsService : ISettingsService, IDisposable, IAsyn
             await foreach (var change in channel.Reader.ReadAllAsync(cancellationToken))
                 // User-scoped settings are global. A commit made while a workspace is open
                 // carries that workspace's context, but it must still reach global consumers
-                // such as the appearance controller (theme/accent/UI scale).
+                // such as the appearance controller (theme/accent/UI scale) and the language
+                // sessions of other languages in the same workspace (editor fontSize/family).
                 if (SameContext(context, change.Context) ||
-                    context.NormalizedWorkspacePath is null &&
-                    string.Equals(change.Source, nameof(SettingScope.User), StringComparison.Ordinal))
+                    string.Equals(change.Source, nameof(SettingScope.User), StringComparison.Ordinal) &&
+                    (context.NormalizedWorkspacePath is null || SameWorkspace(context, change.Context)))
                     yield return change;
         }
         finally { lock (_gate) _subscribers.Remove(channel); }
@@ -280,6 +281,8 @@ public sealed class ScopedSettingsService : ISettingsService, IDisposable, IAsyn
     private static bool SameContext(SettingsContext left, SettingsContext right) =>
         string.Equals(left.NormalizedWorkspacePath, right.NormalizedWorkspacePath, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(left.LanguageId, right.LanguageId, StringComparison.OrdinalIgnoreCase);
+    private static bool SameWorkspace(SettingsContext left, SettingsContext right) =>
+        string.Equals(left.NormalizedWorkspacePath, right.NormalizedWorkspacePath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Synchronous compatibility path (tests / explicit disposal); the container uses
     /// <see cref="DisposeAsync"/> during shutdown. Both cancel the external-change watcher without

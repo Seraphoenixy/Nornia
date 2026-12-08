@@ -16,7 +16,22 @@
     <!-- Current project context -->
     <DockPanel Grid.Row="1" Margin="{StaticResource MarginFieldRow}" LastChildFill="False">
       <Button Content="浏览…" Command="{Binding BrowseCommand}" DockPanel.Dock="Right" Margin="{StaticResource GapLeftSm}" ToolTip="选择项目目录" />
-      <TextBox Text="{Binding ProjectPath, UpdateSourceTrigger=PropertyChanged}" ToolTip="项目目录路径" />
+      <Grid>
+        <TextBox Text="{Binding ProjectPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="项目目录路径" />
+        <TextBlock Text="项目目录路径" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                   VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding ProjectPath}" Value="">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+      </Grid>
     </DockPanel>
 
     <!-- Workflow actions (state-driven): right-aligned, wrap to a second line when the editor

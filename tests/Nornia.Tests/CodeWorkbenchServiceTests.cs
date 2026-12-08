@@ -14,7 +14,7 @@ public sealed class CodeFileTypeRegistryTests
     [InlineData("app.config", "xml", "XML", "XML", CodeOutlineKind.Xml)]
     [InlineData("package.json", "json", "JSON", "", CodeOutlineKind.Json)]
     [InlineData("run.ps1", "powershell", "PowerShell", "PowerShell", CodeOutlineKind.None)]
-    [InlineData("app.py", "python", "Python", "Python", CodeOutlineKind.Indentation)]
+    [InlineData("app.py", "python", "Python", "Python", CodeOutlineKind.Python)]
     [InlineData("util.cpp", "cpp", "C++", "C++", CodeOutlineKind.Brace)]
     [InlineData("data.sql", "sql", "SQL", "SQL", CodeOutlineKind.None)]
     [InlineData("readme.md", "markdown", "Markdown", "MarkDown", CodeOutlineKind.Markdown)]
@@ -99,8 +99,8 @@ public sealed class CodeOutlineParserTests
         Assert.Contains(entries, e => e.Kind == "type" && e.Name == "Calculator" && e.Line == 5);
         Assert.Contains(entries, e => e.Kind == "member" && e.Name == "Add" && e.Line == 7);
         Assert.Contains(entries, e => e.Kind == "member" && e.Name == "Label" && e.Line == 9);
-        // Fields are intentionally skipped (noisy; members = methods/properties/events/indexers).
-        Assert.DoesNotContain(entries, e => e.Name == "_base");
+        // Fields are outline members (as in VS Code's outline); the name filter handles noise.
+        Assert.Contains(entries, e => e.Kind == "member" && e.Name == "_base" && e.Line == 11);
     }
 
     [Fact]

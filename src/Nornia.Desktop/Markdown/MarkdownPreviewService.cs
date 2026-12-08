@@ -764,11 +764,11 @@ public static class MarkdownWpfRenderer
         {
             return new FlowDocument
             {
-                PagePadding = new Thickness(20, 14, 20, 24),
+                PagePadding = new Thickness(28, 20, 28, 32),
                 FontFamily = resources.BodyFontFamily,
                 FontSize = resources.BodyFontSize,
                 Foreground = resources.TextBrush,
-                LineHeight = resources.BodyFontSize * 1.55,
+                LineHeight = resources.BodyFontSize * 1.6,
                 // The application contains centered TextBlock styles for badges and empty
                 // states. Do not let a style inherited by a FlowDocument change the reading
                 // surface's default alignment.
@@ -806,19 +806,26 @@ public static class MarkdownWpfRenderer
             case HeadingBlock heading:
             {
                 var paragraph = NewParagraph();
-                paragraph.Margin = new Thickness(0, heading.Level == 1 ? 14 : 9, 0, 5);
-                paragraph.FontWeight = FontWeights.Bold;
+                paragraph.Margin = heading.Level == 1 ? new Thickness(0, 20, 0, 8)
+                    : heading.Level == 2 ? new Thickness(0, 16, 0, 6)
+                    : new Thickness(0, 12, 0, 4);
+                paragraph.FontWeight = heading.Level <= 2 ? FontWeights.Bold : FontWeights.SemiBold;
                 paragraph.Foreground = resources.BrightTextBrush;
-                paragraph.FontSize = resources.BodyFontSize + Math.Max(1, 7 - heading.Level);
+                paragraph.FontSize = resources.BodyFontSize + heading.Level switch { 1 => 11, 2 => 7, 3 => 4, 4 => 2, _ => 1 };
+                if (heading.Level <= 2)
+                {
+                    // Fluent 风格章节分隔:一二级标题下方细线。
+                    paragraph.BorderBrush = resources.BorderBrush;
+                    paragraph.BorderThickness = new Thickness(0, 0, 0, 1);
+                    paragraph.Padding = new Thickness(0, 0, 0, 4);
+                }
                 AppendInline(paragraph, heading.Inline, sourcePath, linkAction, resources);
                 if (nameByBlock.TryGetValue(heading, out var wpfName))
                 {
                     paragraph.Name = wpfName;
                 }
-                // M7: 零尺寸位置标记(段落是 ContentElement,无几何 API;预览视图经
-                // TransformToVisual 计算标题视口位置做滚动同步)不再在块构造期创建——
-                // 渲染完成/首次使用时由 MarkdownPreviewView.EnsureHeadingMarker 惰性
-                // 创建,首屏渲染不为数千标题多付数千个 Visual 的布局成本。
+                // 标题位置由预览视图经 TextPointer.GetCharacterRect 取得;标题段落里不再放置
+                // 零尺寸 InlineUIContainer(它会成为文档字符,污染复制文本与选区端点)。
                 yield return paragraph;
                 yield break;
             }
@@ -1131,9 +1138,9 @@ public static class MarkdownWpfRenderer
         block.Foreground = resources.MutedTextBrush;
         if (block is Paragraph paragraph)
         {
-            paragraph.Padding = new Thickness(8, 0, 0, 0);
-            paragraph.BorderBrush = resources.BorderBrush;
-            paragraph.BorderThickness = new Thickness(2, 0, 0, 0);
+            paragraph.Padding = new Thickness(12, 2, 0, 2);
+            paragraph.BorderBrush = resources.LinkBrush;
+            paragraph.BorderThickness = new Thickness(3, 0, 0, 0);
         }
     }
 
@@ -1207,7 +1214,7 @@ public static class MarkdownWpfRenderer
                 var alignment = GetTableAlignment(source, columnIndex);
                 var cell = new WpfTableCell
                 {
-                    Padding = new Thickness(7, 4, 7, 4),
+                    Padding = new Thickness(10, 6, 10, 6),
                     TextAlignment = alignment,
                     ColumnSpan = columnSpan,
                     RowSpan = Math.Max(1, sourceCell.RowSpan),
@@ -1279,8 +1286,8 @@ public static class MarkdownWpfRenderer
     {
         var paragraph = NewParagraph();
         paragraph.Background = resources.InputBrush;
-        paragraph.Padding = new Thickness(8, 6, 8, 6);
-        paragraph.Margin = new Thickness(0, 6, 0, 8);
+        paragraph.Padding = new Thickness(12, 10, 12, 10);
+        paragraph.Margin = new Thickness(0, 8, 0, 10);
         paragraph.FontFamily = resources.MonoFontFamily;
         paragraph.FontSize = resources.BodyFontSize - 1;
         if (!string.IsNullOrWhiteSpace(info))

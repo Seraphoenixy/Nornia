@@ -183,11 +183,15 @@ public sealed record GitFileDiff(
 
             var removed = new Queue<GitDiffLine>();
             var added = new Queue<GitDiffLine>();
+            // "\ No newline at end of file" 属于它前面的那一行。变更块里的提示行必须等该块的
+            // 删/增配对行输出后再输出,否则提示会跑到它所说明的行上方,并把一次替换拆成两段。
+            var notices = new List<GitDiffLine>();
             foreach (var line in hunk.Lines)
             {
                 switch (line.Kind)
                 {
                     case GitDiffLineKind.HunkHeader:
+                        FlushPairs(rows, removed, added, hunkIndex, notices);
                         rows.Add(new GitSideBySideRow(null, GitDiffLineKind.HunkHeader, line.Text, null, GitDiffLineKind.HunkHeader, line.Text, HunkIndex: hunkIndex));
                         break;
                     case GitDiffLineKind.Removed:
@@ -197,10 +201,17 @@ public sealed record GitFileDiff(
                         added.Enqueue(line);
                         break;
                     case GitDiffLineKind.Notice:
-                        rows.Add(new GitSideBySideRow(null, GitDiffLineKind.Notice, line.Text, null, GitDiffLineKind.Notice, line.Text, HunkIndex: hunkIndex));
+                        if (removed.Count > 0 || added.Count > 0)
+                        {
+                            notices.Add(line);
+                        }
+                        else
+                        {
+                            rows.Add(new GitSideBySideRow(null, GitDiffLineKind.Notice, line.Text, null, GitDiffLineKind.Notice, line.Text, HunkIndex: hunkIndex));
+                        }
                         break;
                     default:
-                        FlushPairs(rows, removed, added, hunkIndex);
+                        FlushPairs(rows, removed, added, hunkIndex, notices);
                         rows.Add(new GitSideBySideRow(
                             line.OldLineNumber, GitDiffLineKind.Context, line.Text,
                             line.NewLineNumber, GitDiffLineKind.Context, line.Text, HunkIndex: hunkIndex));
@@ -208,13 +219,14 @@ public sealed record GitFileDiff(
                 }
             }
 
-            FlushPairs(rows, removed, added, hunkIndex);
+            FlushPairs(rows, removed, added, hunkIndex, notices);
         }
 
         return rows;
     }
 
-    private static void FlushPairs(List<GitSideBySideRow> rows, Queue<GitDiffLine> removed, Queue<GitDiffLine> added, int hunkIndex)
+    private static void FlushPairs(
+        List<GitSideBySideRow> rows, Queue<GitDiffLine> removed, Queue<GitDiffLine> added, int hunkIndex, List<GitDiffLine> notices)
     {
         while (removed.Count > 0 || added.Count > 0)
         {
@@ -224,6 +236,13 @@ public sealed record GitFileDiff(
                 old?.OldLineNumber, old?.Kind ?? GitDiffLineKind.None, old?.Text ?? string.Empty,
                 next?.NewLineNumber, next?.Kind ?? GitDiffLineKind.None, next?.Text ?? string.Empty, HunkIndex: hunkIndex));
         }
+
+        foreach (var notice in notices)
+        {
+            rows.Add(new GitSideBySideRow(null, GitDiffLineKind.Notice, notice.Text, null, GitDiffLineKind.Notice, notice.Text, HunkIndex: hunkIndex));
+        }
+
+        notices.Clear();
     }
 }
 

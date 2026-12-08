@@ -945,7 +945,8 @@ public partial class MainWindow : Window
     {
         var focused = Keyboard.FocusedElement;
         _contextKeys.Set("terminalFocus", IsInsideTerminalView(focused as DependencyObject));
-        _contextKeys.Set("editorTextFocus", focused is ICSharpCode.AvalonEdit.TextEditor or ICSharpCode.AvalonEdit.Editing.TextArea);
+        _contextKeys.Set("editorTextFocus", focused is Nornia.Desktop.Views.Controls.ReadOnlyCodeViewport
+            || (focused is DependencyObject editorDep && (FindAncestor<CodeDocumentView>(editorDep) is not null || FindAncestor<DiffDocumentView>(editorDep) is not null)));
         _contextKeys.Set("markdownPreviewFocus", focused is DependencyObject dependency
             && FindAncestor<MarkdownPreviewView>(dependency) is not null);
         _contextKeys.Set("inputFocus", IsTextInput(focused));
@@ -1038,9 +1039,9 @@ public partial class MainWindow : Window
             return true;
         }
 
-        // Read-only AvalonEdit surfaces own native text-selection shortcuts (including Ctrl+C):
+        // Read-only viewport surfaces own native text-selection shortcuts (including Ctrl+C):
         // global list/tab shortcuts must not intercept keys while any editor surface is focused.
-        if (element is ICSharpCode.AvalonEdit.TextEditor or ICSharpCode.AvalonEdit.Editing.TextArea)
+        if (element is Nornia.Desktop.Views.Controls.ReadOnlyCodeViewport)
         {
             return true;
         }

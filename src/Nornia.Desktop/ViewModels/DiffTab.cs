@@ -39,6 +39,7 @@ public sealed partial class DiffTab : EditorTabItem
     private bool _disposed;
     private bool _loadFailed;
     private string? _diffRevision;
+    private string? _oldPath;
     private IDiffContentSource? _diffContentSource;
     private bool _restoreConfirmedForSession;
 
@@ -49,10 +50,31 @@ public sealed partial class DiffTab : EditorTabItem
     /// 都跟随该值而非请求侧,保证"看到的差异"与"能做的操作"一致。</summary>
     private bool? _displayStaged;
 
-    public bool DisplayIsStaged => _displayStaged ?? _request.IsStaged;
+    /// <summary>SCM 状态推送解析出的侧别。与空 diff 回退的 <see cref="_displayStaged"/> 不同,
+    /// 它是"该文件当前实际属于哪一侧"的权威来源:未跟踪文件被外部 <c>git add</c> 后,空 diff
+    /// 回退不会触发(未跟踪内容始终有输出),只有这里能把标签切到已暂存侧。</summary>
+    private bool _hasSideOverride;
+    private bool _overrideStaged;
+    private bool _overrideUntracked;
+
+    /// <summary>上次状态读取推导出的廉价身份(侧别 + HEAD/index blob id)。保存内容变化由文件
+    /// 监视器的修订标识负责;任何一侧的 blob id 变化(暂存/提交/切分支)都会让它不同,此时再
+    /// 走一次修订比较,避免每轮静默刷新都为每个标签启动 git 进程。</summary>
+    private string? _statusKey;
+
+    /// <summary>RefreshIfChangedAsync 的单飞标志:文件监视器与仓库监视器会对同一次保存各发起一次
+    /// 刷新,若两次都做修订比较并各自 ReloadDiffAsync,会串行跑两遍完整加载。在途时只登记一次
+    /// 待复查,由同一轮循环收尾。</summary>
+    private bool _refreshCheckInFlight;
+    private bool _refreshCheckPending;
+
+    private bool SideOverrideStaged => _hasSideOverride ? _overrideStaged : _request.IsStaged;
+    private bool SideOverrideUntracked => _hasSideOverride ? _overrideUntracked : _request.IsUntracked;
+
+    public bool DisplayIsStaged => _displayStaged ?? SideOverrideStaged;
 
     /// <summary>未跟踪侧仅当未发生回退时成立(回退必然落到暂存/未暂存侧)。</summary>
-    private bool DisplayIsUntracked => _displayStaged is null && _request.IsUntracked;
+    public bool DisplayIsUntracked => _displayStaged is null && SideOverrideUntracked;
 
     /// <summary>D1 代次门:后启动的加载是唯一允许发布结果的加载。spool 读回 / 后台构建可能
     /// 跨多次 await 才落地,迟到的旧代次结果不得覆盖更新的加载(与 FilePreviewTab 的
@@ -71,6 +93,8 @@ public sealed partial class DiffTab : EditorTabItem
         _logService = logService;
         _clipboard = clipboard;
         _confirmationService = confirmationService;
+        _statusKey = BuildStatusKey(request.IsStaged, request.IsUntracked,
+            request.HeadBlobId, request.IndexBlobId, present: true);
         SelectedDiffLines.CollectionChanged += (_, _) => CopySelectedDiffLinesCommand.NotifyCanExecuteChanged();
     }
 
@@ -86,6 +110,14 @@ public sealed partial class DiffTab : EditorTabItem
 
     [RelayCommand]
     private void OpenInCode() => OpenInCodeRequested?.Invoke(this, EventArgs.Empty);
+
+    public sealed record DiffHighlightCache(
+        string? FullOldText,
+        string? FullNewText,
+        IReadOnlyDictionary<int, IReadOnlyList<CodeTokenSpan>> OldTokensByLine,
+        IReadOnlyDictionary<int, IReadOnlyList<CodeTokenSpan>> NewTokensByLine);
+
+    public DiffHighlightCache? HighlightCache { get; private set; }
 
     public BulkObservableCollection<GitDiffLine> DiffLines { get; } = [];
     public BulkObservableCollection<GitSideBySideRow> SideBySideRows { get; } = [];
@@ -248,6 +280,10 @@ public sealed partial class DiffTab : EditorTabItem
             var previousHunks = Hunks;
             var previousRevision = _diffRevision;
             var previousDisplayStaged = _displayStaged;
+            var previousHasSideOverride = _hasSideOverride;
+            var previousOverrideStaged = _overrideStaged;
+            var previousOverrideUntracked = _overrideUntracked;
+            var previousStatusKey = _statusKey;
 
             _loadStarted = false;
             IsLoaded = false;
@@ -272,6 +308,10 @@ public sealed partial class DiffTab : EditorTabItem
                 Hunks = previousHunks;
                 _diffRevision = previousRevision;
                 _displayStaged = previousDisplayStaged;
+                _hasSideOverride = previousHasSideOverride;
+                _overrideStaged = previousOverrideStaged;
+                _overrideUntracked = previousOverrideUntracked;
+                _statusKey = previousStatusKey;
                 IsLoaded = true;
                 DiffNotice = string.IsNullOrWhiteSpace(refreshNotice)
                     ? "无法刷新 Diff，已保留上一版本。"
@@ -290,6 +330,53 @@ public sealed partial class DiffTab : EditorTabItem
         }
     }
 
+    /// <summary>SCM 状态发布后的刷新入口。<paramref name="change"/> 是该文件在所选侧的状态记录
+    /// (两侧都不存在时为 null)。侧别与当前显示不一致(未跟踪→已暂存、已暂存→未暂存、变为干净)
+    /// 时按新侧强制重载;侧别不变但 index/HEAD 的 blob 变化时再走一次修订比较。内容级变化仍由
+    /// 文件监视器负责,因此每轮静默刷新不会为每个标签启动额外的 git 进程。</summary>
+    public async Task ApplyRepositoryStatusAsync(bool staged, bool untracked, GitFileChange? change)
+    {
+        if (_disposed || _request.CommitHash is not null || !IsLoaded)
+        {
+            return;
+        }
+
+        var statusKey = BuildStatusKey(staged, untracked, change?.HeadBlobId, change?.IndexBlobId,
+            present: change is not null);
+        var sideChanged = DisplayIsStaged != staged || DisplayIsUntracked != untracked;
+        if (sideChanged)
+        {
+            _hasSideOverride = true;
+            _overrideStaged = staged;
+            _overrideUntracked = untracked;
+            _statusKey = statusKey;
+            await ReloadDiffAsync().ConfigureAwait(true);
+            // 侧别变化会改变来源标签与标签条状态标记;这些是派生属性,必须显式通知绑定。
+            OnPropertyChanged(nameof(SourceLabel));
+            OnPropertyChanged(nameof(TabStatus));
+            OnPropertyChanged(nameof(TabStatusMarker));
+            OnPropertyChanged(nameof(TabStatusToolTip));
+            return;
+        }
+
+        if (string.Equals(statusKey, _statusKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // 先记账再比较:即使修订未变(例如状态在被监视器刷新后才读到),后续同一状态也不再重复
+        // 启动 git 进程。
+        _statusKey = statusKey;
+        await RefreshIfChangedAsync().ConfigureAwait(true);
+    }
+
+    private static string BuildStatusKey(bool staged, bool untracked, string? headBlobId, string? indexBlobId,
+        bool present) => !present
+        ? $"N|{staged}|{untracked}"
+        : staged
+            ? $"S|{headBlobId}|{indexBlobId}"
+            : untracked ? "U|" : $"W|{indexBlobId}";
+
     public async Task RefreshIfChangedAsync()
     {
         if (_disposed || _request.CommitHash is not null || !IsLoaded)
@@ -297,6 +384,32 @@ public sealed partial class DiffTab : EditorTabItem
             return;
         }
 
+        // 单飞:同一轮保存会同时命中文件监视器与仓库监视器。第一个调用在途时,后续调用只登记
+        // "还要再查一次",由在途循环在结束前合并处理,避免两次修订比较与两次串行完整加载。
+        if (_refreshCheckInFlight)
+        {
+            _refreshCheckPending = true;
+            return;
+        }
+
+        _refreshCheckInFlight = true;
+        try
+        {
+            do
+            {
+                _refreshCheckPending = false;
+                await RefreshIfChangedCoreAsync().ConfigureAwait(true);
+            }
+            while (_refreshCheckPending && !_disposed && IsLoaded);
+        }
+        finally
+        {
+            _refreshCheckInFlight = false;
+        }
+    }
+
+    private async Task RefreshIfChangedCoreAsync()
+    {
         try
         {
             // 不用请求携带的 blob id(打开时刻状态快照,暂存/提交后即过期):复用它们会让 index
@@ -734,7 +847,10 @@ public sealed partial class DiffTab : EditorTabItem
 
         _loadStarted = true;
         _loadFailed = false;
-        _displayStaged = null; // 每次加载从请求侧重新开始;空 diff 回退可在本次加载中重新设置
+        _displayStaged = null; // 每次加载从生效侧重新开始;空 diff 回退可在本次加载中重新设置
+        // 生效侧:状态推送的侧别覆盖优先(未跟踪→已暂存等),否则回到请求侧。
+        var stagedSide = SideOverrideStaged;
+        var untrackedSide = SideOverrideUntracked;
         DiffTitle = _request.CommitHash is null
             ? Path
             : $"提交 {ShortHash(_request.CommitHash)} · {Path}";
@@ -766,13 +882,13 @@ public sealed partial class DiffTab : EditorTabItem
             else
             {
                 _diffContentSource = await SpoolingDiffContentSource.CreateAsync(
-                    _gitService.StreamDiffAsync(_request.RepositoryPath, Path, _request.IsStaged, _request.IsUntracked, ContentLimits.EffectiveWindowedDiffLines, IgnoreTrimWhitespace, _lifetimeCancellation.Token),
+                    _gitService.StreamDiffAsync(_request.RepositoryPath, Path, stagedSide, untrackedSide, ContentLimits.EffectiveWindowedDiffLines, IgnoreTrimWhitespace, _lifetimeCancellation.Token),
                     ContentLimits,
                     _lifetimeCancellation.Token);
                 var metadata = await _diffContentSource.GetMetadataAsync();
                 CapacityTier = metadata.CapacityTier;
                 var window = await _diffContentSource.ReadWindowAsync(new DocumentRange(1, ContentLimits.FullDiffLines));
-                diff = CollectWindow(window.Events, Path, _request.IsStaged);
+                diff = CollectWindow(window.Events, Path, stagedSide);
                 if (metadata.TotalLines > ContentLimits.FullDiffLines)
                 {
                     DiffNotice = CapacityTier == ReadOnlyContentTier.Summary
@@ -796,7 +912,7 @@ public sealed partial class DiffTab : EditorTabItem
             // the side the user selected.
             if (_request.CommitHash is null && !diff.HasMetadata && diff.Hunks.Count == 0)
             {
-                var otherStaged = !_request.IsStaged;
+                var otherStaged = !stagedSide;
                 var otherSource = await SpoolingDiffContentSource.CreateAsync(
                     _gitService.StreamDiffAsync(_request.RepositoryPath, Path, otherStaged, false, ContentLimits.EffectiveWindowedDiffLines, IgnoreTrimWhitespace, _lifetimeCancellation.Token),
                     ContentLimits,
@@ -827,11 +943,13 @@ public sealed partial class DiffTab : EditorTabItem
             // 完成,产出不可变快照;再经单次 Dispatcher 跳安装到可观察集合。小 diff 走
             // 同步快速路径,构建留在调用线程,保持既有的"加载完成即就绪"时序。
             var rawLineCount = diff.Hunks.Sum(hunk => hunk.Lines.Count);
+            _oldPath = diff.OldPath;
             var built = rawLineCount <= InlineBuildMaxLines
                 ? BuildDiffSnapshot(diff, ContentLimits)
                 : await Task.Run(() => BuildDiffSnapshot(diff, ContentLimits), _lifetimeCancellation.Token).ConfigureAwait(false);
+            var highlightCache = await BuildHighlightCacheAsync(built, _lifetimeCancellation.Token).ConfigureAwait(false);
 
-            await RunOnUiAsync(uiContext, () => installed = InstallDiffSnapshot(built, generation));
+            await RunOnUiAsync(uiContext, () => installed = InstallDiffSnapshot(built, highlightCache, generation));
         }
         catch (OperationCanceledException) when (_disposed)
         {
@@ -1028,7 +1146,7 @@ public sealed partial class DiffTab : EditorTabItem
     /// <summary>D1 单次 UI 线程安装:把不可变构建结果换入可观察集合(集合由调用方保证为空——
     /// 初始加载本就为空,重载前由 ReloadDiffAsync 清空)。代次 + 释放双门:迟到的旧结果
     /// 既不覆盖更新的加载,也不写已关闭的标签。返回是否真的安装。</summary>
-    private bool InstallDiffSnapshot(DiffBuildResult built, int generation)
+    private bool InstallDiffSnapshot(DiffBuildResult built, DiffHighlightCache? highlightCache, int generation)
     {
         if (_disposed || generation != _loadGeneration)
         {
@@ -1037,6 +1155,7 @@ public sealed partial class DiffTab : EditorTabItem
 
         if (built.Binary)
         {
+            HighlightCache = null;
             _addedCount = 0;
             _removedCount = 0;
             _changeCount = 0;
@@ -1044,6 +1163,7 @@ public sealed partial class DiffTab : EditorTabItem
             return true;
         }
 
+        HighlightCache = highlightCache;
         Hunks = built.Hunks;
         OnPropertyChanged(nameof(Hunks));
         CapacityTier = built.CapacityTier;
@@ -1125,4 +1245,157 @@ public sealed partial class DiffTab : EditorTabItem
     }
 
     private static string ShortHash(string hash) => hash.Length <= 7 ? hash : hash[..7];
+
+    private async Task<DiffHighlightCache?> BuildHighlightCacheAsync(DiffBuildResult built, CancellationToken cancellationToken)
+    {
+        if (built.Binary || built.Lines.Count == 0)
+        {
+            return null;
+        }
+
+        const int MaxPreloadBytes = 512 * 1024;
+        const int MaxPreloadLines = 6_000;
+        var maxLine = 0;
+        for (var i = 0; i < built.Lines.Count; i++)
+        {
+            var line = built.Lines[i];
+            if (line.NewLineNumber is { } n && n > maxLine) maxLine = n;
+            if (line.OldLineNumber is { } o && o > maxLine) maxLine = o;
+        }
+
+        string? fullOldText = null;
+        string? fullNewText = null;
+        if (maxLine > 0 && maxLine <= MaxPreloadLines)
+        {
+            (fullOldText, fullNewText) = await TryLoadFullHighlightTextsAsync(MaxPreloadBytes, cancellationToken).ConfigureAwait(false);
+            if (fullOldText is not null) fullOldText = SliceUpToLine(fullOldText, maxLine);
+            if (fullNewText is not null) fullNewText = SliceUpToLine(fullNewText, maxLine);
+        }
+
+        string newText;
+        string oldText;
+        if (fullNewText is not null && fullOldText is not null)
+        {
+            newText = fullNewText;
+            oldText = fullOldText;
+        }
+        else
+        {
+            var hunkFallback = DiffHighlightProjection.BuildSource(DiffDocumentBuilders.BuildInline(built.Lines));
+            newText = fullNewText ?? hunkFallback.NewText;
+            oldText = fullOldText ?? hunkFallback.OldText;
+        }
+
+        var fileType = CodeFileTypeRegistry.Instance.FromPath(Path);
+        var newTask = string.IsNullOrEmpty(newText)
+            ? Task.FromResult(CodePresentationSnapshot.Empty(1))
+            : CodePresentationService.Instance.AnalyzeTokensAsync(newText, fileType, 1, cancellationToken: cancellationToken);
+        var oldTask = string.IsNullOrEmpty(oldText)
+            ? Task.FromResult(CodePresentationSnapshot.Empty(1))
+            : CodePresentationService.Instance.AnalyzeTokensAsync(oldText, fileType, 1, cancellationToken: cancellationToken);
+
+        await Task.WhenAll(newTask, oldTask).ConfigureAwait(false);
+        var newByLine = (await newTask.ConfigureAwait(false)).TokensByLine ?? new Dictionary<int, IReadOnlyList<CodeTokenSpan>>();
+        var oldByLine = (await oldTask.ConfigureAwait(false)).TokensByLine ?? new Dictionary<int, IReadOnlyList<CodeTokenSpan>>();
+        return new DiffHighlightCache(fullOldText, fullNewText, oldByLine, newByLine);
+    }
+
+    private static string SliceUpToLine(string text, int maxOneBasedLine)
+    {
+        if (string.IsNullOrEmpty(text) || maxOneBasedLine <= 0)
+        {
+            return string.Empty;
+        }
+
+        var line = 1;
+        var index = 0;
+        while (line < maxOneBasedLine && index < text.Length)
+        {
+            var nl = text.IndexOf('\n', index);
+            if (nl < 0)
+            {
+                return text;
+            }
+
+            index = nl + 1;
+            line++;
+        }
+
+        var end = text.IndexOf('\n', index);
+        return end < 0 ? text : text[..end];
+    }
+
+    /// <summary>Loads the full old/new file texts for syntax tokenization so multi-line constructs
+    /// starting before a diff hunk have the exact same TextMate state as in the standard view.</summary>
+    public async Task<(string? OldText, string? NewText)> TryLoadFullHighlightTextsAsync(
+        int maxBytes = 2 * 1024 * 1024,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(_request.RepositoryPath) || string.IsNullOrWhiteSpace(Path))
+        {
+            return (null, null);
+        }
+
+        var oldPath = string.IsNullOrWhiteSpace(_oldPath) ? Path : _oldPath;
+        Task<string?> oldTask;
+        Task<string?> newTask;
+
+        if (_request.CommitHash is { } commitHash)
+        {
+            string oldSpec;
+            string newSpec;
+            var rangeIndex = commitHash.IndexOf("...", StringComparison.Ordinal);
+            if (rangeIndex >= 0)
+            {
+                oldSpec = commitHash[..rangeIndex];
+                newSpec = commitHash[(rangeIndex + 3)..];
+            }
+            else
+            {
+                oldSpec = $"{commitHash}^";
+                newSpec = commitHash;
+            }
+
+            oldTask = _gitService.GetFileContentAtSpecAsync(_request.RepositoryPath, oldSpec, oldPath, maxBytes, cancellationToken);
+            newTask = _gitService.GetFileContentAtSpecAsync(_request.RepositoryPath, newSpec, Path, maxBytes, cancellationToken);
+        }
+        else if (DisplayIsUntracked)
+        {
+            oldTask = Task.FromResult<string?>(null);
+            newTask = ReadWorkingTreeTextAsync(maxBytes, cancellationToken);
+        }
+        else if (DisplayIsStaged)
+        {
+            oldTask = _gitService.GetFileContentAtSpecAsync(_request.RepositoryPath, "HEAD", oldPath, maxBytes, cancellationToken);
+            newTask = _gitService.GetFileContentAtSpecAsync(_request.RepositoryPath, ":0", Path, maxBytes, cancellationToken);
+        }
+        else
+        {
+            oldTask = _gitService.GetFileContentAtSpecAsync(_request.RepositoryPath, ":0", oldPath, maxBytes, cancellationToken);
+            newTask = ReadWorkingTreeTextAsync(maxBytes, cancellationToken);
+        }
+
+        await Task.WhenAll(oldTask, newTask).ConfigureAwait(false);
+        return (await oldTask.ConfigureAwait(false), await newTask.ConfigureAwait(false));
+    }
+
+    private async Task<string?> ReadWorkingTreeTextAsync(int maxBytes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var fullPath = System.IO.Path.Combine(_request.RepositoryPath, Path);
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length > maxBytes)
+            {
+                return null;
+            }
+
+            var text = await File.ReadAllTextAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            return text.IndexOf('\0') >= 0 ? null : text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }

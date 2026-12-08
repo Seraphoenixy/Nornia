@@ -397,8 +397,6 @@ public sealed partial class FilePreviewTab : EditorTabItem
     [ObservableProperty]
     private int windowStartLine = 1;
 
-    public string AnalysisModeText => CapacityTier == ReadOnlyContentTier.Full ? "完整分析" : "窗口分析";
-
     [ObservableProperty]
     private bool isBinary;
 
@@ -486,11 +484,12 @@ public sealed partial class FilePreviewTab : EditorTabItem
     [ObservableProperty]
     private double[]? rulerColumns;
 
-    /// <summary>光标行变化 → 按符号范围更新当前节点、完整祖先链(面包屑),
-    /// 并把当前逻辑位置同步到 Markdown 标题状态(源码模式)。</summary>
-    public void UpdateCaretLine(int line)
+    /// <summary>光标行(列)变化 → 按符号范围更新当前节点、完整祖先链(面包屑),
+    /// 并把当前逻辑位置同步到 Markdown 标题状态(源码模式)。列号用于区分同一行上的
+    /// 相邻声明(例如单行字段/枚举成员);0 表示只有行号,按行包含判定。</summary>
+    public void UpdateCaretLine(int line, int column = 0)
     {
-        var active = _symbolDocument.FindDeepestContaining(line);
+        var active = _symbolDocument.FindDeepestContaining(line, column > 0 ? column : null);
         if (active is null)
         {
             foreach (var node in _wiredSymbolNodes)
@@ -617,26 +616,48 @@ public sealed partial class FilePreviewTab : EditorTabItem
             {
                 cancellation.Token.ThrowIfCancellationRequested();
 
-                IReadOnlyList<CodeOutlineEntry> compatibilityEntries = [];
+                IReadOnlyList<CodeOutlineEntry> outline = [];
                 var symbols = CodeSymbolDocument.Empty;
-                if (outlineKind != CodeOutlineKind.None && text.Length > 0)
-                {
-                    // Keep the injected parser as the compatibility/failure boundary. Both
-                    // operations are pure and are now paid by a worker instead of the UI thread.
-                    compatibilityEntries = _outlineParser.Parse(text, outlineKind);
-                    symbols = _symbolAnalyzer.Analyze(text, outlineKind);
-                }
+                IReadOnlyList<CodeFoldSection> folds = [];
+                const int largeStructureCutoffChars = 2 * 1024 * 1024;
 
-                cancellation.Token.ThrowIfCancellationRequested();
-                var outline = symbols.ToOutlineEntries();
-                if (outline.Count == 0)
+                if (text.Length > 0 && text.Length <= largeStructureCutoffChars)
                 {
-                    outline = compatibilityEntries;
-                }
+                    if (ReferenceEquals(_outlineParser, CodeOutlineParser.Instance)
+                        && ReferenceEquals(_symbolAnalyzer, CodeSymbolAnalyzer.Instance)
+                        && ReferenceEquals(_folding, CodeFoldingStrategy.Instance))
+                    {
+                        if (outlineKind != CodeOutlineKind.None)
+                        {
+                            symbols = _symbolAnalyzer.Analyze(text, outlineKind);
+                            outline = symbols.ToOutlineEntries();
+                            if (!renderedMarkdown)
+                            {
+                                folds = symbols.ToFoldSections().Take(5000).ToArray();
+                            }
+                        }
+                    }
+                    else
+                    {
+                        IReadOnlyList<CodeOutlineEntry> compatibilityEntries = [];
+                        if (outlineKind != CodeOutlineKind.None)
+                        {
+                            compatibilityEntries = _outlineParser.Parse(text, outlineKind);
+                            symbols = _symbolAnalyzer.Analyze(text, outlineKind);
+                        }
 
-                var folds = renderedMarkdown || text.Length == 0
-                    ? Array.Empty<CodeFoldSection>()
-                    : _folding.FindSections(text, fileType);
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        outline = symbols.ToOutlineEntries();
+                        if (outline.Count == 0)
+                        {
+                            outline = compatibilityEntries;
+                        }
+
+                        folds = renderedMarkdown
+                            ? Array.Empty<CodeFoldSection>()
+                            : _folding.FindSections(text, fileType);
+                    }
+                }
 
                 IReadOnlyList<TextSearchMatch> matches = [];
                 var searchError = string.Empty;
@@ -972,6 +993,9 @@ public sealed partial class FilePreviewTab : EditorTabItem
     /// <summary>Raised for symbol navigation that has a precise selection range.</summary>
     public event EventHandler<(int Line, int Column)>? GoToPositionRequested;
 
+    /// <summary>跳转并选中命中的字符范围(搜索结果点击)。</summary>
+    public event EventHandler<(int Line, int Column, int Length)>? SelectRangeRequested;
+
     /// <summary>折叠请求(由视图映射到 CodeDocumentView;VS Code Ctrl+K Ctrl+0/J/1..9)。</summary>
     public event EventHandler<(EditorFoldRequest Kind, int Level)>? FoldRequested;
 
@@ -1208,7 +1232,6 @@ public sealed partial class FilePreviewTab : EditorTabItem
                 }
                 FileSizeText = TextDocumentDecoder.FormatSize(metadata.ByteLength);
                 CapacityTier = metadata.CapacityTier;
-                OnPropertyChanged(nameof(AnalysisModeText));
                 LanguageName = FileType.DisplayName;
                 EncodingName = metadata.Encoding.WebName;
                 NewlineTypeText = metadata.LineEnding == "\r\n" ? "CRLF" : metadata.LineEnding == "\n" ? "LF" : "CR";
@@ -1248,7 +1271,6 @@ public sealed partial class FilePreviewTab : EditorTabItem
             if (version != _contentVersion || IsClosed) return;
             FileSizeText = TextDocumentDecoder.FormatSize(result.FileSize);
             CapacityTier = ContentLimits.ForSource(result.FileSize);
-            OnPropertyChanged(nameof(AnalysisModeText));
             LanguageName = FileType.DisplayName;
 
             if (result.IsBinary)
@@ -1383,7 +1405,6 @@ public sealed partial class FilePreviewTab : EditorTabItem
         LineCount = result.LineCount;
         FileSizeText = TextDocumentDecoder.FormatSize(result.FileSize);
         CapacityTier = ContentLimits.ForSource(result.FileSize);
-        OnPropertyChanged(nameof(AnalysisModeText));
         LanguageName = FileType.DisplayName;
         IsBinary = false;
         IsTruncated = false;
@@ -1448,7 +1469,6 @@ public sealed partial class FilePreviewTab : EditorTabItem
 
             FileSizeText = TextDocumentDecoder.FormatSize(metadata.ByteLength);
             CapacityTier = metadata.CapacityTier;
-            OnPropertyChanged(nameof(AnalysisModeText));
             LanguageName = FileType.DisplayName;
             EncodingName = metadata.Encoding.WebName;
             NewlineTypeText = metadata.LineEnding == "\r\n" ? "CRLF" : metadata.LineEnding == "\n" ? "LF" : "CR";
@@ -1744,6 +1764,15 @@ public sealed partial class FilePreviewTab : EditorTabItem
         var version = ++_presentationVersion;
         try
         {
+            if (Content.Length > 128 * 1024)
+            {
+                // ReadOnlyCodeViewport performs viewport-first incremental TextMate tokenization
+                // on demand; skip full-file background tokenization to avoid grammar-lock contention
+                // and multi-megabyte token list allocations on large files.
+                PublishPresentation(CodePresentationSnapshot.Empty(version), version);
+                return;
+            }
+
             var cacheIdentity = CodePresentationCacheIdentity.FromFile(Path, EncodingName, WindowStartLine);
             // 首屏增量发布:部分快照(IsComplete=false)覆盖首屏,让可见文本在 1~2 帧内拿到
             // 最终配色,消除"缺省色 → 正确高亮"闪帧;全文快照在分词完成后发布。
@@ -2018,8 +2047,54 @@ public sealed partial class FilePreviewTab : EditorTabItem
     /// <summary>大文件逃生门可见性(降级到窗口化/摘要且非二进制时才出现)。</summary>
     public bool CanOpenFullAnyway => CapacityTier != ReadOnlyContentTier.Full && !IsBinary;
 
-    partial void OnCapacityTierChanged(ReadOnlyContentTier value) => OnPropertyChanged(nameof(CanOpenFullAnyway));
+    /// <summary>源码区没有正文(二进制/摘要/读取失败)时才整面显示提示;有正文时提示改用
+    /// 顶部提示条,不再让整面空态覆盖正文与滚动条。</summary>
+    public bool ShowsNoticeOverlay => !string.IsNullOrEmpty(Notice) && Content.Length == 0;
+
+    /// <summary>有正文时的阅读提示条(窗口化范围、Blame 截断等),不遮蔽内容。</summary>
+    public bool ShowsReadingBanner => !string.IsNullOrEmpty(Notice) && Content.Length > 0;
+
+    public bool CanLoadPreviousWindow => _documentSource is not null && WindowStartLine > 1;
+
+    public bool CanLoadNextWindow =>
+        _documentSource is not null && WindowStartLine + FileReadOnlyDocumentSource.DefaultWindowLines <= LineCount;
+
+    partial void OnCapacityTierChanged(ReadOnlyContentTier value)
+    {
+        OnPropertyChanged(nameof(CanOpenFullAnyway));
+        OnPropertyChanged(nameof(CanLoadPreviousWindow));
+        OnPropertyChanged(nameof(CanLoadNextWindow));
+        PreviousWindowCommand.NotifyCanExecuteChanged();
+        NextWindowCommand.NotifyCanExecuteChanged();
+    }
+
     partial void OnIsBinaryChanged(bool value) => OnPropertyChanged(nameof(CanOpenFullAnyway));
+
+    partial void OnNoticeChanged(string value)
+    {
+        OnPropertyChanged(nameof(ShowsNoticeOverlay));
+        OnPropertyChanged(nameof(ShowsReadingBanner));
+    }
+
+    partial void OnContentChanged(string value)
+    {
+        OnPropertyChanged(nameof(ShowsNoticeOverlay));
+        OnPropertyChanged(nameof(ShowsReadingBanner));
+    }
+
+    partial void OnLineCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(CanLoadNextWindow));
+        NextWindowCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnWindowStartLineChanged(int value)
+    {
+        OnPropertyChanged(nameof(CanLoadPreviousWindow));
+        OnPropertyChanged(nameof(CanLoadNextWindow));
+        PreviousWindowCommand.NotifyCanExecuteChanged();
+        NextWindowCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>大文件逃生门(VS Code "Open anyway" 的只读等价物):把本标签的全文上限临时抬到
     /// 窗口化上限(默认 32MB)并重载——≤32MB 的降级文件恢复全文阅读(含 minimap/折叠),
@@ -2466,17 +2541,37 @@ public sealed partial class FilePreviewTab : EditorTabItem
     [ObservableProperty]
     private int goToLineFocusRequest;
 
+    /// <summary>上一次关闭/替换标签时保存的查找词。恢复阶段只挂起、不执行查找(执行会把当前
+    /// 匹配置为第 0 项并让视图选中它);用户打开查找框后才填回输入框并重算匹配。</summary>
+    private string _pendingRestoredFindText = string.Empty;
+
+    /// <summary>恢复持久化的查找词而不触发查找与选区定位。</summary>
+    public void RestoreFindText(string? text) => _pendingRestoredFindText = text ?? string.Empty;
+
     [RelayCommand]
     private void OpenFindBar()
     {
+        // 纯渲染模式下源码面被隐藏,查找命中无法高亮或定位;先切回源码面,查找才有可显示
+        // 的目标(并排模式源码面本就可见,不受影响)。
+        if (IsMarkdown && MarkdownMode == MarkdownViewMode.Rendered)
+        {
+            MarkdownMode = MarkdownViewMode.Source;
+        }
+
         // 用编辑器选中文本播种查找框(VS Code 语义):选区坐标由视图注入的
-        // SelectionRangeProvider 提供(按当前显示文档的 Content 坐标);无选区时保持现有关键字。
+        // SelectionRangeProvider 提供(按当前显示文档的 Content 坐标);无选区时恢复上次
+        // 关闭标签时保存的查找词,而不是保持空输入。
         if (SelectionRangeProvider?.Invoke() is { } range && range.End > range.Start
             && range.Start >= 0 && range.End <= Content.Length)
         {
             SearchText = Content[range.Start..range.End];
         }
+        else if (SearchText.Length == 0 && _pendingRestoredFindText.Length > 0)
+        {
+            SearchText = _pendingRestoredFindText;
+        }
 
+        _pendingRestoredFindText = string.Empty;
         IsFindBarOpen = true;
         FindFocusRequest++;
     }
@@ -2660,12 +2755,34 @@ public sealed partial class FilePreviewTab : EditorTabItem
             return;
         }
 
+        NavigateToPosition(line, column);
+    }
+
+    /// <summary>跳转到 1-based 行列并选中 <paramref name="length"/> 个字符,供搜索结果点击使用。
+    /// 窗口化大文件走与跳转相同的窗口加载路径;纯渲染的 Markdown 没有可高亮的源码文本,
+    /// 与查找框一致先切回源码面。</summary>
+    public void SelectRange(int line, int column, int length)
+    {
+        if (IsMarkdown && MarkdownMode == MarkdownViewMode.Rendered)
+        {
+            MarkdownMode = MarkdownViewMode.Source;
+        }
+
+        NavigateToPosition(Math.Max(1, line), Math.Max(1, column), Math.Max(0, length));
+    }
+
+    private void NavigateToPosition(int line, int? column, int selectionLength = 0)
+    {
         var effectiveLine = Math.Min(line, Math.Max(LineCount, 1));
         GoToLineErrorMessage = string.Empty;
         IsGoToLineBarOpen = false;
         if (_documentSource is null)
         {
-            if (column is int effectiveColumn)
+            if (selectionLength > 0 && column is int selectedColumn)
+            {
+                SelectRangeRequested?.Invoke(this, (effectiveLine, selectedColumn, selectionLength));
+            }
+            else if (column is int effectiveColumn)
             {
                 GoToPositionRequested?.Invoke(this, (effectiveLine, effectiveColumn));
             }
@@ -2676,11 +2793,11 @@ public sealed partial class FilePreviewTab : EditorTabItem
         }
         else
         {
-            _ = NavigateWindowedAsync(effectiveLine, column);
+            _ = NavigateWindowedAsync(effectiveLine, column, selectionLength);
         }
     }
 
-    private async Task NavigateWindowedAsync(int globalLine, int? column = null)
+    private async Task NavigateWindowedAsync(int globalLine, int? column = null, int selectionLength = 0)
     {
         if (CapacityTier == ReadOnlyContentTier.Summary) CapacityTier = ReadOnlyContentTier.Windowed;
         if (!await LoadWindowAsync(globalLine))
@@ -2690,7 +2807,11 @@ public sealed partial class FilePreviewTab : EditorTabItem
 
         Notice = $"窗口分析 · 全局第 {WindowStartLine}–{Math.Min(LineCount, WindowStartLine + FileReadOnlyDocumentSource.DefaultWindowLines - 1)} 行";
         var localLine = Math.Clamp(globalLine - WindowStartLine + 1, 1, Math.Max(1, Content.Count(character => character == '\n') + 1));
-        if (column is int effectiveColumn)
+        if (selectionLength > 0 && column is int selectedColumn)
+        {
+            SelectRangeRequested?.Invoke(this, (localLine, selectedColumn, selectionLength));
+        }
+        else if (column is int effectiveColumn)
         {
             GoToPositionRequested?.Invoke(this, (localLine, effectiveColumn));
         }
@@ -2715,4 +2836,12 @@ public sealed partial class FilePreviewTab : EditorTabItem
         Notice = $"窗口分析 · 全局第 {WindowStartLine}–{Math.Min(LineCount, WindowStartLine + FileReadOnlyDocumentSource.DefaultWindowLines - 1)} 行";
         return true;
     }
+
+    /// <summary>窗口化大文件的上一窗口(顶部提示条按钮)。</summary>
+    [RelayCommand(CanExecute = nameof(CanLoadPreviousWindow))]
+    private Task PreviousWindowAsync() => LoadAdjacentWindowAsync(next: false);
+
+    /// <summary>窗口化大文件的下一窗口(顶部提示条按钮)。</summary>
+    [RelayCommand(CanExecute = nameof(CanLoadNextWindow))]
+    private Task NextWindowAsync() => LoadAdjacentWindowAsync(next: true);
 }

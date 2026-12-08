@@ -51,6 +51,19 @@ public sealed class GitViewModelTests : IDisposable
             new GitFileChange("notes/todo.txt", GitChangeStatus.Unmodified, GitChangeStatus.Untracked)
         ]);
 
+    private static GitFileDiff SideDiff(string path, bool staged, bool untracked, string added) => new(
+        path,
+        null,
+        staged,
+        false,
+        untracked,
+        [
+            new GitDiffHunk(0, 0, 1, 1, "@@ -0,0 +1 @@",
+            [
+                new GitDiffLine(GitDiffLineKind.Added, null, 1, added)
+            ])
+        ]);
+
     private static GitFileDiff SampleDiff() => new(
         "src/A.cs",
         null,
@@ -109,11 +122,11 @@ public sealed class GitViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_EmptyRepositoryWithoutCommits_DegradesToEmptyHistoryInsteadOfFailing()
+    public async Task Refresh_EmptyRepositoryWithoutCommits_LoadsEmptyHistoryWithoutWarning()
     {
-        // A freshly `git init`'d repo whose branch has no commits yet: `git log` fails with
-        // "does not have any commits yet". Previously this bubbled up through
-        // ProjectWorkspaceService.PublishAsync → activation as an unobserved Task exception.
+        // A freshly `git init`'d repo whose branch has no commits yet: `git log` reports
+        // "does not have any commits yet". GitService treats that as an empty history, so the
+        // refresh succeeds without logging a WARNING (the previous behavior).
         var git = new FakeGitService
         {
             Status = new GitRepositoryStatus(
@@ -126,8 +139,6 @@ public sealed class GitViewModelTests : IDisposable
                 UnstagedChanges: []),
             Branches = [new GitBranchInfo("main", true, null, 0, 0)],
             Logs = [],
-            LogException = new GitOperationException(
-                "git log failed: fatal: your current branch 'main' does not have any commits yet"),
         };
         var (viewModel, _, _, _, _) = Create(git);
         viewModel.RepositoryPath = _repoPath;
@@ -138,7 +149,36 @@ public sealed class GitViewModelTests : IDisposable
         Assert.Empty(viewModel.Logs);
         Assert.NotNull(viewModel.LastOperationResult);
         Assert.Equal(OperationPhase.Succeeded, viewModel.LastOperationResult!.Phase);
-        // The git log failure is surfaced as a warning, not an unhandled/unobserved exception.
+        Assert.DoesNotContain(Log.Entries, entry =>
+            entry.Message.Contains("加载提交历史失败", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Refresh_LogFailure_ReportsWarningAndKeepsRepositoryState()
+    {
+        var git = new FakeGitService
+        {
+            Status = new GitRepositoryStatus(
+                IsRepository: true,
+                Branch: "main",
+                Upstream: null,
+                AheadCount: 0,
+                BehindCount: 0,
+                StagedChanges: [],
+                UnstagedChanges: []),
+            Branches = [new GitBranchInfo("main", true, null, 0, 0)],
+            Logs = [],
+            LogException = new GitOperationException("git log failed: fatal: unable to read repository"),
+        };
+        var (viewModel, _, _, _, _) = Create(git);
+        viewModel.RepositoryPath = _repoPath;
+
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.IsRepository);
+        Assert.Empty(viewModel.Logs);
+        Assert.Equal(OperationPhase.Succeeded, viewModel.LastOperationResult!.Phase);
+        // A genuine git log failure stays visible in the log instead of being swallowed.
         Assert.Contains(Log.Entries, entry => entry.Level == "WARNING" &&
             entry.Message.Contains("加载提交历史失败", StringComparison.Ordinal));
     }
@@ -1634,6 +1674,119 @@ public sealed class GitViewModelTests : IDisposable
 
         Assert.Same(preview, Assert.Single(editor.OpenTabs));
         Assert.False(preview.IsPreview);
+    }
+
+    [Fact]
+    public async Task StatusRefresh_PushesSideChangeToOpenDiffTab()
+    {
+        var status = SampleStatus() with
+        {
+            StagedChanges = [],
+            UnstagedChanges =
+            [
+                new GitFileChange("notes/todo.txt", GitChangeStatus.Unmodified, GitChangeStatus.Untracked)
+            ],
+        };
+        var git = new FakeGitService
+        {
+            Status = status,
+            DiffResultBySide = new()
+            {
+                [(false, true)] = SideDiff("notes/todo.txt", staged: false, untracked: true, "draft"),
+                [(true, false)] = SideDiff("notes/todo.txt", staged: true, untracked: false, "staged"),
+            }
+        };
+        var editor = new EditorAreaViewModel(git, Log);
+        // 先打开 Diff,再创建 GitViewModel:后者在构造时绑定更改列表的 ICollectionView,
+        // 其线程亲和性要求后续状态刷新与构造在同一线程;OpenDiffAsync 的异步续帖会换线程。
+        await editor.OpenDiffAsync(new GitDiffRequest(_repoPath, "notes/todo.txt", false, true));
+        var diff = Assert.IsType<DiffTab>(editor.SelectedTab);
+        Assert.Equal("未跟踪", diff.SourceLabel);
+
+        var viewModel = new GitViewModel(
+            git,
+            new FakeFolderPicker { Result = _repoPath },
+            new FakeConfirmationService(),
+            new FakeTextPromptService(),
+            new FakeProjectCatalog(),
+            editor,
+            Log,
+            new FakeClipboardService(),
+            Watcher,
+            new FakeProjectWorkspaceService(),
+            new FakeApplicationStateStore(),
+            new FakeSettingsService());
+        viewModel.RepositoryPath = _repoPath;
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+
+        // 模拟外部 git add:状态读取把文件从"未跟踪"移到"已暂存"。内部暂存/提交同样走这条
+        // 路径(仓库监视器被抑制,文件监视器看不到 index 变化),标签只能靠状态发布刷新。
+        git.Status = status with
+        {
+            StagedChanges =
+            [
+                new GitFileChange("notes/todo.txt", GitChangeStatus.Added, GitChangeStatus.Unmodified,
+                    HeadBlobId: "head-1", IndexBlobId: "index-1")
+            ],
+            UnstagedChanges = [],
+        };
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+        Assert.Single(viewModel.StagedChanges);
+        Assert.Empty(viewModel.UnstagedChanges);
+
+        await WaitUntilAsync(() => diff.SourceLabel == "已暂存"
+                && diff.DiffLines.Any(line => line.Text == "staged"),
+            "状态变化未把打开的 Diff 切到已暂存侧并重载内容");
+    }
+
+    [Fact]
+    public async Task StatusRefresh_RestoredSelectionDoesNotReactivateDiffTab()
+    {
+        var git = new FakeGitService { Status = SampleStatus(), DiffResult = SampleDiff() };
+        var editor = new EditorAreaViewModel(git, Log);
+        var viewModel = new GitViewModel(
+            git,
+            new FakeFolderPicker { Result = _repoPath },
+            new FakeConfirmationService(),
+            new FakeTextPromptService(),
+            new FakeProjectCatalog(),
+            editor,
+            Log,
+            new FakeClipboardService(),
+            Watcher,
+            new FakeProjectWorkspaceService(),
+            new FakeApplicationStateStore(),
+            new FakeSettingsService());
+        viewModel.RepositoryPath = _repoPath;
+        // 更改列表绑定 ICollectionView,其线程亲和性要求刷新与构造在同一线程;测试没有 UI
+        // 调度器,异步续帖会换线程,故在此同步等待(假服务的任务在调用线程内同步完成)。
+#pragma warning disable xUnit1031
+        viewModel.RefreshCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Assert.Equal(2, viewModel.UnstagedChanges.Count);
+
+        var opened = 0;
+        viewModel.DiffOpenRequested += (_, _) => opened++;
+        viewModel.SelectedUnstagedChange = viewModel.UnstagedChanges
+            .Single(item => item.Path == "src/A.cs");
+        Assert.Equal(1, opened); // 用户选中变更 → 打开预览 diff
+
+        // 状态刷新会按路径重建 GitChangeItem 并恢复选中项:这是程序化维护,不得再次请求
+        // 打开 diff(否则会重新激活/重建标签,打断当前阅读)。
+        git.Status = SampleStatus() with
+        {
+            UnstagedChanges =
+            [
+                new GitFileChange("src/A.cs", GitChangeStatus.Unmodified, GitChangeStatus.Modified,
+                    HeadBlobId: "head-2", IndexBlobId: "index-2"),
+                new GitFileChange("notes/todo.txt", GitChangeStatus.Unmodified, GitChangeStatus.Untracked),
+            ],
+        };
+        opened = 0;
+        viewModel.RefreshCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+#pragma warning restore xUnit1031
+
+        Assert.Equal(0, opened);
+        Assert.Equal("head-2", viewModel.SelectedUnstagedChange?.Change.HeadBlobId);
     }
 
     private GitViewModel CreateGitViewModel(EditorAreaViewModel editor) => new(

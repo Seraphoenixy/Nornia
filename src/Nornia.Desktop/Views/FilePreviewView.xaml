@@ -22,8 +22,24 @@
         </Grid.ColumnDefinitions>
         <!-- 面包屑行不再显示文件类型 Monogram:文件类型由编辑区标签徽标与窗口主状态栏的
              "当前文档状态"段(可点击的语言项)承载,面包屑只保留路径 + 符号链。 -->
-        <Border Grid.Column="0" ClipToBounds="True" VerticalAlignment="Center">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Border x:Name="BreadcrumbHost" Grid.Column="0" ClipToBounds="True" VerticalAlignment="Center">
+          <!-- 深路径超出可用宽度时由代码滚到右端,保留最深目录与文件名;横向滚动条高度为 0,
+               不占用面包屑行高。 -->
+          <ScrollViewer x:Name="BreadcrumbScroller" HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Disabled" Focusable="False">
+            <ScrollViewer.Resources>
+              <Style TargetType="ScrollBar">
+                <Style.Triggers>
+                  <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Height" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="IsHitTestVisible" Value="False" />
+                  </Trigger>
+                </Style.Triggers>
+              </Style>
+            </ScrollViewer.Resources>
+            <StackPanel x:Name="BreadcrumbChain" Orientation="Horizontal" VerticalAlignment="Center">
             <!-- 面包屑分段链(VS Code breadcrumb):路径段在可伸缩区域内保持单行，
                  每个段和符号段分别使用省略号，绝不挤压右侧编辑器操作。 -->
             <ItemsControl x:Name="BreadcrumbBar" ItemsSource="{Binding BreadcrumbSegments}"
@@ -76,6 +92,7 @@
               </ItemsControl>
             </StackPanel>
           </StackPanel>
+          </ScrollViewer>
         </Border>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal" Visibility="{Binding IsMarkdown, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -165,26 +182,62 @@
       </Grid>
     </Border>
 
-    <!-- Find bar → 见编辑区内的浮动 FindWidget(Phase 3:VS Code 风格右上角浮层)。
-         Row1 留空,Go-to-line 栏仍在 Row2。 -->
+    <!-- 阅读提示条(窗口化大文件的范围与上一/下一窗口导航、Blame 截断等):固定在正文上方,
+         不再用整面空态覆盖正文。仅在没有正文(二进制/摘要/读取失败)时使用整面提示。 -->
+    <Border x:Name="ReadingBanner" Grid.Row="1" Background="{DynamicResource EditorGroupHeaderTabsBackgroundBrush}"
+            BorderBrush="{DynamicResource TabBorderBrush}" BorderThickness="0,0,0,1" Padding="12,3"
+            Visibility="{Binding ShowsReadingBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Content="上一窗口" Style="{StaticResource LinkButton}" Padding="6,1" FontSize="{DynamicResource TypeBody}"
+                  Command="{Binding PreviousWindowCommand}" ToolTip="装载上一个 5000 行窗口" />
+          <Button Content="下一窗口" Style="{StaticResource LinkButton}" Padding="6,1" FontSize="{DynamicResource TypeBody}"
+                  Margin="6,0,0,0" Command="{Binding NextWindowCommand}" ToolTip="装载下一个 5000 行窗口" />
+        </StackPanel>
+        <TextBlock Text="{Binding Notice}" FontSize="{DynamicResource TypeBody}"
+                   Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+      </DockPanel>
+    </Border>
 
-    <!-- Go-to-line bar -->
+    <!-- Go-to-line bar: width follows the editor pane (cap 420), so split editors keep the
+         locate button visible instead of clipping it. -->
     <Border Grid.Row="2" Background="{DynamicResource EditorGroupHeaderTabsBackgroundBrush}"
             BorderBrush="{DynamicResource TabBorderBrush}" BorderThickness="0,0,0,1" Padding="12,4"
             Visibility="{Binding IsGoToLineBarOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
-      <DockPanel LastChildFill="False" Width="420" HorizontalAlignment="Left">
-        <Button DockPanel.Dock="Right" Content="定位" Style="{StaticResource PrimaryButton}" FontSize="{DynamicResource TypeBody}"
-                Padding="8,4" Margin="8,0,0,0" Command="{Binding GoToLineCommand}" />
+      <Grid x:Name="GoToLinePanel" Width="420" HorizontalAlignment="Left">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
         <TextBlock Text="转到行 / 列：" FontSize="{DynamicResource TypeBody}" Foreground="{DynamicResource MutedTextBrush}"
                    VerticalAlignment="Center" Margin="0,0,8,0" />
-        <StackPanel Width="250">
-          <TextBox x:Name="GoToLineBox" Text="{Binding GoToLineInput, UpdateSourceTrigger=PropertyChanged}"
-                   ToolTip="输入行号，如 42 或 42:16（Enter 定位 · Esc 关闭）" />
+        <StackPanel Grid.Column="1" Margin="0,0,8,0">
+          <Grid>
+            <TextBox x:Name="GoToLineBox" Text="{Binding GoToLineInput, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="输入行号，如 42 或 42:16（Enter 定位，Esc 关闭）" />
+            <TextBlock Text="42 或 42:16" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                       VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding GoToLineInput}" Value="">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
           <TextBlock Text="{Binding GoToLineErrorMessage}" Foreground="{DynamicResource ErrorTextBrush}"
-                     FontSize="{DynamicResource TypeBody}" Margin="0,3,0,0"
+                     FontSize="{DynamicResource TypeBody}" TextWrapping="Wrap" Margin="0,3,0,0"
                      Visibility="{Binding GoToLineErrorMessage, Converter={StaticResource StringEmptyToCollapsedConverter}}" />
         </StackPanel>
-      </DockPanel>
+        <Button Grid.Column="2" Content="定位" Style="{StaticResource PrimaryButton}" FontSize="{DynamicResource TypeBody}"
+                Padding="8,4" Margin="0" Command="{Binding GoToLineCommand}" />
+      </Grid>
     </Border>
 
     <!-- Read-only code renderer + outline panel + load-issue overlay -->
@@ -217,6 +270,7 @@
             </Style>
           </Grid.Style>
         <views:CodeDocumentView x:Name="CodeView" SourceText="{Binding Content}"
+                                LanguageId="{Binding FileType.LanguageId}"
                                 HighlightingName="{Binding FileType.HighlightingName}"
                                 PresentationSnapshot="{Binding Presentation}"
                                 GlobalLineStart="{Binding WindowStartLine}"
@@ -231,8 +285,8 @@
                                 ShowIndentGuides="{Binding ShowIndentGuides}"
                                 ShowFoldingControls="{Binding ShowFoldingControls}"
                                 CaretLineChanged="CodeView_CaretLineChanged" />
-        <Border Background="{DynamicResource EditorBrush}" IsHitTestVisible="False"
-                Visibility="{Binding Notice, Converter={StaticResource StringEmptyToCollapsedConverter}}">
+        <Border x:Name="NoticeOverlay" Background="{DynamicResource EditorBrush}" IsHitTestVisible="False"
+                Visibility="{Binding ShowsNoticeOverlay, Converter={StaticResource BooleanToVisibilityConverter}}">
           <views:EmptyStateControl Icon="{StaticResource CodiconFile}" Title="{Binding Notice}"
                                    Description="可使用外部编辑器打开该文件。" />
         </Border>
@@ -289,19 +343,40 @@
 
         <!-- 浮动查找部件(VS Code findWidget):编辑器区右上角浮层,输入框+计数+上下/全部高亮/关闭,
              选项行(大小写/全词/正则/所选范围)。 -->
-        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,12,0" Panel.ZIndex="10"
+        <!-- 查找部件宽度以 320 为下限、随源列收窄:输入框占满首行,计数与按钮在窄列内自动
+             折行。此前固定单行布局在源列 < ~400px(拆分编辑器或大纲展开)时内容溢出边框,
+             绘制到右侧大纲面板上。 -->
+        <Border x:Name="FindWidget" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,12,0" Panel.ZIndex="10"
                 Background="{DynamicResource ToolTipBackgroundBrush}" BorderBrush="{DynamicResource ToolTipBorderBrush}"
                 BorderThickness="1" CornerRadius="{StaticResource RadiusMd}" Effect="{StaticResource ShadowPopupEffect}"
                 Padding="8,4"
                 Visibility="{Binding IsFindBarOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
           <StackPanel>
-            <StackPanel Orientation="Horizontal">
-              <TextBox x:Name="FindBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                       ToolTip="查找（Enter 下一个 · Shift+Enter 上一个 · Esc 关闭）" MinWidth="200" />
+            <!-- 提示不挂 ToolTip:浮层紧贴下方按钮行,悬停弹出的提示会盖住按钮并拦截点击。
+                 按键提示放在各按钮自身的 ToolTip 与水印中。 -->
+            <Grid>
+              <TextBox x:Name="FindBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" MinWidth="40"
+                       AutomationProperties.Name="查找（Enter 下一个，Esc 关闭）" />
+              <TextBlock Text="查找（Enter 下一个 · Esc 关闭）" IsHitTestVisible="False"
+                         Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="6,0,0,0"
+                         TextTrimming="CharacterEllipsis">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding SearchText}" Value="">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Grid>
+            <WrapPanel HorizontalAlignment="Right" Margin="0,4,0,0">
               <TextBlock Text="{Binding CurrentMatchDisplay}" FontSize="{DynamicResource TypeBody}" Foreground="{DynamicResource MutedTextBrush}"
-                         VerticalAlignment="Center" Margin="8,0" MinWidth="44" TextAlignment="Right" />
+                         VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="44" TextAlignment="Right" />
               <Button Style="{StaticResource IconButton}" Content="{StaticResource CodiconArrowUp}" FontFamily="{StaticResource IconFontFamily}" Padding="4,2" Margin="0"
-                      Command="{Binding FindPreviousCommand}" ToolTip="上一个匹配（Shift+F3）" />
+                      Command="{Binding FindPreviousCommand}" ToolTip="上一个匹配（Shift+Enter / Shift+F3）" />
               <Button Style="{StaticResource IconButton}" Content="{StaticResource CodiconArrowDown}" FontFamily="{StaticResource IconFontFamily}" Padding="4,2" Margin="2,0,0,0"
                       Command="{Binding FindNextCommand}" ToolTip="下一个匹配（F3 / Enter）" />
               <Button Content="{StaticResource CodiconSearch}" FontFamily="{StaticResource IconFontFamily}" Padding="4,2" Margin="2,0,0,0"
@@ -319,23 +394,23 @@
               </Button>
               <Button Style="{StaticResource IconButton}" Content="{StaticResource CodiconClose}" FontFamily="{StaticResource IconFontFamily}" Padding="4,2" Margin="2,0,0,0"
                       Command="{Binding ClearSearchCommand}" ToolTip="关闭查找（Esc）" />
-            </StackPanel>
+            </WrapPanel>
             <!-- 正则表达式非法时显示错误(VS Code 同款红字),输入修正后自动消失。 -->
             <TextBlock Text="{Binding SearchErrorMessage}" FontSize="{DynamicResource TypeBody}"
                        Foreground="{DynamicResource ErrorTextBrush}" TextTrimming="CharacterEllipsis"
-                       MaxWidth="340" Margin="0,4,0,0" ToolTip="{Binding SearchErrorMessage}"
+                       Margin="0,4,0,0" ToolTip="{Binding SearchErrorMessage}"
                        Visibility="{Binding SearchErrorMessage, Converter={StaticResource StringEmptyToCollapsedConverter}}" />
             <TextBlock Text="正在查找…" FontSize="{DynamicResource TypeBody}"
                        Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,0"
                        Visibility="{Binding IsSearching, Converter={StaticResource BooleanToVisibilityConverter}}" />
-            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-              <CheckBox Content="大小写" ToolTip="区分大小写（Alt+C）" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchCaseSensitive, UpdateSourceTrigger=PropertyChanged}" />
-              <CheckBox Content="全词" ToolTip="全词匹配（Alt+W）" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchWholeWord, UpdateSourceTrigger=PropertyChanged}" Margin="8,0,0,0" />
-              <CheckBox Content="正则" ToolTip="正则表达式（Alt+R）" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchUseRegex, UpdateSourceTrigger=PropertyChanged}" Margin="8,0,0,0" />
+            <WrapPanel Margin="0,4,0,0">
+              <CheckBox Content="大小写" AutomationProperties.Name="区分大小写（Alt+C）" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchCaseSensitive, UpdateSourceTrigger=PropertyChanged}" />
+              <CheckBox Content="全词" AutomationProperties.Name="全词匹配（Alt+W）" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchWholeWord, UpdateSourceTrigger=PropertyChanged}" Margin="8,0,0,0" />
+              <CheckBox Content="正则" AutomationProperties.Name="正则表达式（Alt+R）" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchUseRegex, UpdateSourceTrigger=PropertyChanged}" Margin="8,0,0,0" />
               <CheckBox Content="所选范围" FontSize="{DynamicResource TypeBody}" IsChecked="{Binding SearchInSelection, UpdateSourceTrigger=PropertyChanged}"
                         Margin="8,0,0,0"
                         Visibility="{Binding HasTextSelection, Converter={StaticResource BooleanToVisibilityConverter}}" />
-            </StackPanel>
+            </WrapPanel>
           </StackPanel>
         </Border>
       </Grid>
@@ -376,9 +451,28 @@
                        Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
             <TextBlock Text="大纲" Style="{StaticResource SideBarTitleTextStyle}" />
           </DockPanel>
-          <TextBox Grid.Row="1" Margin="12,0,12,8" Text="{Binding OutlineFilterText, UpdateSourceTrigger=PropertyChanged}"
-                   ToolTip="筛选符号" />
-          <TreeView Grid.Row="2" ItemsSource="{Binding FilteredSymbolRoots}" Background="Transparent" BorderThickness="0"
+          <!-- 提示改为水印:ToolTip 会弹在下方符号树上并拦截点击。 -->
+          <Grid Grid.Row="1" Margin="12,0,12,8">
+            <TextBox Text="{Binding OutlineFilterText, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="筛选符号" />
+            <TextBlock Text="筛选符号" IsHitTestVisible="False"
+                       Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource TypeBody}"
+                       VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding OutlineFilterText}" Value="">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
+          <TreeView x:Name="OutlineTree" Grid.Row="2" ItemsSource="{Binding FilteredSymbolRoots}" Background="Transparent" BorderThickness="0"
+                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                    VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                     KeyboardNavigation.TabNavigation="None">
             <!-- JumpToOutlineCommand remains the compatibility command for the quick symbol picker;
                  tree nodes use JumpToSymbolCommand so they can navigate to SelectionRange columns. -->
@@ -401,16 +495,27 @@
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding DisplayName}" FontSize="{DynamicResource TypeBody}"
-                               Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                               TextTrimming="CharacterEllipsis">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                              <Setter Property="Foreground" Value="{DynamicResource BrightTextBrush}" />
+                              <Setter Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
                     <TextBlock Grid.Column="1" Text="{Binding Range.StartLine}" FontSize="{DynamicResource TypeBody}"
                                Foreground="{DynamicResource SubtleTextBrush}" Margin="8,0,0,0" />
                   </Grid>
                   <Button.Style>
                     <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
-                      <Setter Property="Opacity" Value="1" />
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding IsActive}" Value="True">
-                          <Setter Property="Opacity" Value="0.75" />
+                          <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
                         </DataTrigger>
                       </Style.Triggers>
                     </Style>

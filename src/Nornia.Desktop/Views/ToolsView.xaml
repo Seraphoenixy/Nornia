@@ -29,7 +29,22 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <TextBlock Text="筛选" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" ToolTip="按名称或版本筛选" Width="200" />
+        <Grid Width="200">
+          <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="按名称或版本筛选" />
+          <TextBlock Text="按名称或版本筛选" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                     VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding FilterText}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
       </StackPanel>
       <WrapPanel Grid.Column="1" Style="{StaticResource ToolbarActionsStyle}">
         <Button Content="移除所选" Command="{Binding RemoveCommand}" ToolTip="{Binding RemoveButtonTooltip}" Style="{StaticResource DangerButton}" />
@@ -98,20 +113,11 @@
                      TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         </DockPanel>
 
-        <!-- Sub toolbar: filter + install input on the left, batch actions on the right -->
-        <Grid Grid.Row="1" Margin="{StaticResource GapVerticalSm}">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock Text="筛选" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-            <TextBox Width="150" Text="{Binding ExtensionFilterText, UpdateSourceTrigger=PropertyChanged}" ToolTip="按名称筛选扩展依赖列表" />
-            <TextBlock Text="名称" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-            <TextBox Width="180" Text="{Binding ExtensionSearchName, UpdateSourceTrigger=PropertyChanged}" ToolTip="要安装的扩展依赖名称" />
-            <TextBlock Text="版本" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
-            <TextBox Width="110" Text="{Binding ExtensionSearchVersion, UpdateSourceTrigger=PropertyChanged}" ToolTip="版本（可选）；留空安装最新版" />
-            <Button Content="安装" Command="{Binding InstallExtensionCommand}" Style="{StaticResource PrimaryButton}"
-                    ToolTip="安装该扩展依赖" Margin="{StaticResource GapLeftSm}" />
-          </StackPanel>
-          <WrapPanel Grid.Column="1" Style="{StaticResource ToolbarActionsStyle}">
+        <!-- Sub toolbar: batch actions dock right, filter/install inputs wrap inside the remaining
+             width. Fixed-width inputs (~600px) in an Auto column previously left the three action
+             buttons clipped at the minimum window width with the sidebar open. -->
+        <DockPanel Grid.Row="1" Margin="{StaticResource GapVerticalSm}" LastChildFill="True">
+          <WrapPanel DockPanel.Dock="Right" Style="{StaticResource ToolbarActionsStyle}">
             <Button Content="卸载所选" Command="{Binding UninstallExtensionsCommand}" Style="{StaticResource DangerButton}"
                     ToolTip="选择已安装的扩展依赖后可卸载；执行前会确认" />
             <Button Content="升级所选" Command="{Binding UpgradeExtensionsCommand}"
@@ -119,7 +125,68 @@
             <Button Content="全部升级" Command="{Binding UpgradeAllExtensionsCommand}"
                     ToolTip="升级该生态所有存在可用更新的扩展依赖" />
           </WrapPanel>
-        </Grid>
+          <WrapPanel VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="筛选" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
+              <Grid Width="150">
+                <TextBox Text="{Binding ExtensionFilterText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="按名称筛选扩展依赖列表" />
+                <TextBlock Text="按名称筛选" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding ExtensionFilterText}" Value="">
+                          <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="名称" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
+              <Grid Width="180">
+                <TextBox Text="{Binding ExtensionSearchName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="要安装的扩展依赖名称" />
+                <TextBlock Text="扩展依赖名称" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding ExtensionSearchName}" Value="">
+                          <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="版本" VerticalAlignment="Center" Margin="{StaticResource GapLeftSm}" />
+              <Grid Width="110">
+                <TextBox Text="{Binding ExtensionSearchVersion, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="版本（可选），留空安装最新版" />
+                <TextBlock Text="版本（可选）" IsHitTestVisible="False" Foreground="{DynamicResource SubtleTextBrush}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding ExtensionSearchVersion}" Value="">
+                          <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
+            </StackPanel>
+            <Button Content="安装" Command="{Binding InstallExtensionCommand}" Style="{StaticResource PrimaryButton}"
+                    ToolTip="安装该扩展依赖" Margin="{StaticResource GapLeftSm}" />
+          </WrapPanel>
+        </DockPanel>
 
         <!-- Error line (e.g. CLI 缺失): 出错时替换列表,让失败原因清晰可见 -->
         <TextBlock Grid.Row="2" Margin="{StaticResource GapVerticalSm}" Foreground="{DynamicResource StatusBarErrorBrush}"

@@ -230,6 +230,8 @@ public partial class SearchViewModel : PageViewModel
     /// of a linear FirstOrDefault over the siblings at every level. Reset with the tree.</summary>
     private readonly Dictionary<SearchTreeNode, Dictionary<string, SearchTreeNode>> _childrenIndex = new();
     private int _generation;
+    /// <summary>当前查询是否已完成过一次扫描(驱动忽略过滤提示的显隐;去抖/扫描期间为 false)。</summary>
+    private bool _hasCompletedSearch;
     private SearchTreeNode? _root;
     private int _filesMatched;
     private int _matchesFound;
@@ -372,6 +374,13 @@ public partial class SearchViewModel : PageViewModel
     public bool IsListView => ResultsViewMode == SearchResultsViewMode.List;
     public bool HasResults => Rows.Count > 0;
     public bool HasSearchError => !string.IsNullOrEmpty(SearchErrorMessage);
+
+    /// <summary>搜索完成后,若仍启用 .gitignore 过滤,结果区提示被忽略的文件不参与搜索,
+    /// 并提供一键改为包含它们。忽略规则会整目录跳过(如构建产物、抓取数据目录),
+    /// 这些目录里的命中在默认过滤下不会出现在结果中。</summary>
+    public bool ShowsIgnoreHint =>
+        UseIgnoreFiles && _hasCompletedSearch && !IsSearching && !HasSearchError
+        && !string.IsNullOrWhiteSpace(SearchText);
     public string SearchSummary => IsSearching
         ? $"已扫描 {_filesScanned} 个文件 · {_matchesFound} 个匹配"
         : _matchesFound == 0 ? string.Empty : $"{_filesMatched} 个文件 · {_matchesFound} 个匹配";
@@ -380,18 +389,31 @@ public partial class SearchViewModel : PageViewModel
 
     protected override async Task OnFirstActivatedAsync()
     {
-        await RestoreViewModeAsync();
+        await RestorePreferencesAsync();
         await _workspace.EnsureInitializedAsync();
+        // 启动恢复的工作区可能只在 EnsureInitializedAsync 之后才可用(上下文事件随后还会
+        // 触发一次同样的恢复,内存态读取,代价可忽略)。
+        await RestoreWorkspacePreferencesAsync(_workspace.Current);
         OnPropertyChanged(nameof(HasWorkspace));
     }
 
-    partial void OnSearchTextChanged(string value) => ScheduleSearch();
+    partial void OnSearchTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(ShowsIgnoreHint));
+        ScheduleSearch();
+    }
+
     partial void OnSearchCaseSensitiveChanged(bool value) => ScheduleSearch();
     partial void OnSearchWholeWordChanged(bool value) => ScheduleSearch();
     partial void OnSearchUseRegexChanged(bool value) => ScheduleSearch();
     partial void OnIncludePatternChanged(string value) => ScheduleSearch();
     partial void OnExcludePatternChanged(string value) => ScheduleSearch();
-    partial void OnUseIgnoreFilesChanged(bool value) => ScheduleSearch();
+    partial void OnUseIgnoreFilesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowsIgnoreHint));
+        _ = PersistUseIgnoreFilesAsync(value);
+        ScheduleSearch();
+    }
     partial void OnResultsViewModeChanged(SearchResultsViewMode value)
     {
         OnPropertyChanged(nameof(IsTreeView));
@@ -400,7 +422,7 @@ public partial class SearchViewModel : PageViewModel
         _ = PersistViewModeAsync(value);
     }
 
-    private async Task RestoreViewModeAsync()
+    private async Task RestorePreferencesAsync()
     {
         if (_stateStore is null)
         {
@@ -419,6 +441,54 @@ public partial class SearchViewModel : PageViewModel
         {
             // View preference is best effort; search activation must remain available if the
             // state file is unavailable or contains an older value.
+        }
+    }
+
+    /// <summary>按工作区恢复“使用忽略文件”开关。数据目录本身被 .gitignore 忽略的工作区可以关闭
+    /// 过滤;其余工作区(或没有保存过偏好的工作区)回到默认值——遵循忽略规则。</summary>
+    private async Task RestoreWorkspacePreferencesAsync(ProjectWorkspaceContext? context)
+    {
+        if (_stateStore is null || context?.ProjectPath is not { } projectPath)
+        {
+            return;
+        }
+
+        bool? saved = null;
+        try
+        {
+            var state = await _stateStore.LoadAsync();
+            var workspaceKey = Path.GetFullPath(projectPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            saved = state.Workspaces?.FirstOrDefault(item =>
+                string.Equals(item.Key, workspaceKey, StringComparison.OrdinalIgnoreCase)).Value
+                ?.SearchUseIgnoreFiles;
+        }
+        catch (Exception)
+        {
+            // The preference is best effort; the default (respect ignore files) stays in effect.
+        }
+
+        // 上下文事件可能来自工作区发布管线(非 UI 线程):开关赋值会触发重新搜索并可能清空
+        // 绑定集合,必须回到所有权线程执行。
+        await _dispatcher.InvokeAsync(() => UseIgnoreFiles = saved ?? true);
+    }
+
+    private async Task PersistUseIgnoreFilesAsync(bool value)
+    {
+        if (_stateStore is null || _workspace.Current?.ProjectPath is not { } projectPath)
+        {
+            return;
+        }
+
+        try
+        {
+            await _stateStore.CommitAsync(new([
+                new(ApplicationStateField.WorkspaceSearchUseIgnoreFiles, value, projectPath),
+            ]));
+        }
+        catch (Exception)
+        {
+            // The preference is best effort and must never delay a search.
         }
     }
 
@@ -441,14 +511,28 @@ public partial class SearchViewModel : PageViewModel
         }
     }
 
-    partial void OnSearchErrorMessageChanged(string value) => OnPropertyChanged(nameof(HasSearchError));
-    partial void OnIsSearchingChanged(bool value) => OnPropertyChanged(nameof(SearchSummary));
+    partial void OnSearchErrorMessageChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSearchError));
+        OnPropertyChanged(nameof(ShowsIgnoreHint));
+    }
+
+    partial void OnIsSearchingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SearchSummary));
+        OnPropertyChanged(nameof(ShowsIgnoreHint));
+    }
     partial void OnIsTruncatedChanged(bool value) => OnPropertyChanged(nameof(SearchSummary));
 
     public void FocusSearchInput() => FocusRequested?.Invoke(this, EventArgs.Empty);
 
     [RelayCommand]
     private void ToggleSearchDetails() => ShowSearchDetails = !ShowSearchDetails;
+
+    /// <summary>关闭 .gitignore 过滤并重新搜索:被忽略目录里的命中(如抓取数据、构建产物)
+    /// 在默认过滤下不会出现在结果中。</summary>
+    [RelayCommand]
+    private void IncludeIgnoredFiles() => UseIgnoreFiles = false;
 
     [RelayCommand]
     private void ShowTreeView() => ResultsViewMode = SearchResultsViewMode.Tree;
@@ -507,7 +591,7 @@ public partial class SearchViewModel : PageViewModel
         var context = _workspace.Current;
         if (context is null) return;
         await _editor.OpenFileAtAsync(node.FullPath, match.Line, match.Column,
-            permanent: false, expectedWorkspaceContext: context);
+            permanent: false, expectedWorkspaceContext: context, selectionLength: match.Length);
     }
 
     [RelayCommand]
@@ -518,7 +602,7 @@ public partial class SearchViewModel : PageViewModel
         var context = _workspace.Current;
         if (context is null) return;
         await _editor.OpenFileAtAsync(node.FullPath, match.Line, match.Column,
-            permanent: true, expectedWorkspaceContext: context);
+            permanent: true, expectedWorkspaceContext: context, selectionLength: match.Length);
     }
 
     private bool IsCurrentResultNode(SearchTreeNode node)
@@ -551,6 +635,10 @@ public partial class SearchViewModel : PageViewModel
             return;
         }
 
+        // 新查询在去抖窗口内也算“尚未完成”:忽略过滤提示只在一次搜索结束后出现,
+        // 否则每次击键都会闪一行提示。
+        _hasCompletedSearch = false;
+        OnPropertyChanged(nameof(ShowsIgnoreHint));
         _ = DebounceAndSearchAsync(generation, cancellation);
     }
 
@@ -666,6 +754,7 @@ public partial class SearchViewModel : PageViewModel
                 }
 
                 _refinement = null;
+                _hasCompletedSearch = true;
                 IsSearching = false;
                 StatusMessage = _matchesFound == 0 ? "未找到匹配项" : IsTruncated ? "结果已截断" : "搜索完成";
                 OnPropertyChanged(nameof(SearchSummary));
@@ -902,11 +991,36 @@ public partial class SearchViewModel : PageViewModel
             {
                 siblings.Remove(fileNode.Name);
             }
+
+            // 一个文件夹的全部文件被细化剔除后,目录行也必须消失;否则树里会留下
+            // 「0 个匹配」的空目录(细化到无命中时整棵树就是这样的零结果骨架)。
+            PruneEmptyFolders(parent);
         }
 
         if (fileNode.FullPath is { } path)
         {
             _listFileCache.Remove(path);
+        }
+    }
+
+    /// <summary>自下而上移除失去全部子节点的文件夹行,直到某个仍有子节点的祖先或工作区根。
+    /// 细化剪枝逐文件调用,因此空目录只会在其最后一个文件被移除的同一轮里被清掉。</summary>
+    private void PruneEmptyFolders(SearchTreeNode? node)
+    {
+        while (node is { } folder
+            && !ReferenceEquals(folder, _root)
+            && folder.Kind == SearchTreeNodeKind.Folder
+            && folder.Children.Count == 0)
+        {
+            if (folder.Parent is not { } parent) return;
+            parent.RemoveChild(folder);
+            if (_childrenIndex.TryGetValue(parent, out var siblings))
+            {
+                siblings.Remove(folder.Name);
+            }
+
+            _childrenIndex.Remove(folder);
+            node = parent;
         }
     }
 
@@ -1119,6 +1233,7 @@ public partial class SearchViewModel : PageViewModel
     private void ClearResults(bool cancelSearch = true)
     {
         if (cancelSearch) _searchCancellation?.Cancel();
+        _hasCompletedSearch = false;
         _root = null;
         _listExpansion.Clear();
         _listFileCache.Clear();
@@ -1141,6 +1256,7 @@ public partial class SearchViewModel : PageViewModel
         IsTruncated = false;
         OnPropertyChanged(nameof(HasResults));
         OnPropertyChanged(nameof(SearchSummary));
+        OnPropertyChanged(nameof(ShowsIgnoreHint));
     }
 
     private async Task OnWorkspaceContextChangedAsync(ProjectWorkspaceContext? context)
@@ -1152,6 +1268,7 @@ public partial class SearchViewModel : PageViewModel
             ClearResults();
             OnPropertyChanged(nameof(HasWorkspace));
         });
+        await RestoreWorkspacePreferencesAsync(context);
         if (context is not null && !string.IsNullOrWhiteSpace(SearchText)) ScheduleSearch();
     }
 

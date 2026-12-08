@@ -100,6 +100,12 @@ public sealed class MarkdownPreviewView : FlowDocumentScrollViewer
         Focusable = true;
         IsTabStop = true;
         PreviewMouseLeftButtonDown += (_, _) => Focus();
+        // 选区底色走主题强调色 + 35% 不透明度:默认 SelectionBrush 是系统 Highlight,
+        // 深色背景下不清晰;CodeSelectionBrush 在 Dark/Light 下 alpha 差异大,用 AccentBrush
+        // 统一透明度可保证文字清晰可读。
+        SetResourceReference(SelectionBrushProperty, "AccentBrush");
+        SelectionOpacity = 0.35;
+        ContextMenu = CreateContextMenu();
         // .NET 10 的 ScrollViewer 滚轮处理是每事件固定 48px(ScrollViewer._mouseWheelDelta
         // 常量,只看 delta 符号、忽略幅值),FlowDocumentScrollViewer 基类内建处理则是
         // 每事件一行——两者都让预览滚轮"体感不灵敏"。这里在隧道路径(先于内层滚动宿主的
@@ -277,21 +283,20 @@ public sealed class MarkdownPreviewView : FlowDocumentScrollViewer
             return;
         }
 
-        if (paragraph.Tag is not FrameworkElement marker)
+        if (GetHeadingTop(paragraph, host) is not { } yInViewport)
         {
-            return; // 标记尚未物化:文档未布局,保持保存偏移
+            return; // 文档未布局:保持保存偏移
         }
 
         try
         {
-            var yInViewport = marker.TransformToVisual(host).Transform(new Point(0, 0)).Y;
             var offset = CenterVerticalOffset(host.VerticalOffset + yInViewport, host.ViewportHeight, host.ExtentHeight);
             _pendingVerticalOffset = offset;
             host.ScrollToVerticalOffset(offset);
         }
         catch (InvalidOperationException)
         {
-            // 标记尚未进入视觉树(文档未布局):BringIntoView 同为空操作,保持保存偏移。
+            // 文档未布局:BringIntoView 同为空操作,保持保存偏移。
         }
     }
 
@@ -499,9 +504,6 @@ public sealed class MarkdownPreviewView : FlowDocumentScrollViewer
         Dispatcher.BeginInvoke(new Action(() =>
         {
             HookScrollHost();
-            // M7: 渲染完成后才物化标题位置标记(首屏渲染不为数千标题多付 Visual 布局成本;
-            // 必须先于标题重算——重算依赖标记几何)。
-            MaterializeHeadingMarkers();
             if (_pendingRestoreStored is not null)
             {
                 // M10: 排队的存储值(垂直进度/旧版像素偏移)在文档布局就绪后按新 extent
@@ -618,15 +620,18 @@ public sealed class MarkdownPreviewView : FlowDocumentScrollViewer
         var bestY = double.NegativeInfinity;
         foreach (var heading in RenderResult.Headings)
         {
-            if (FindHeadingParagraph(heading.DocumentName) is not { Tag: FrameworkElement marker } paragraph)
+            if (FindHeadingParagraph(heading.DocumentName) is not { } paragraph)
             {
-                // 标记尚未物化(增量渲染进行中):跳过本轮同步,与"文档未布局"同语义。
-                continue;
+                continue; // 该标题尚未渲染(增量渲染进行中):跳过本轮同步。
             }
 
             try
             {
-                var y = marker.TransformToVisual(this).Transform(new Point(0, 0)).Y;
+                if (GetHeadingTop(paragraph, this) is not { } y)
+                {
+                    return null; // 文档未布局:安全忽略
+                }
+
                 if (y <= CurrentHeadingTopMargin)
                 {
                     if (y > bestY)
@@ -724,43 +729,101 @@ public sealed class MarkdownPreviewView : FlowDocumentScrollViewer
         }
     }
 
-    /// <summary>M7: 物化全部标题的位置标记(渲染完成收尾时调用一次;标记创建不在块
-    /// 构造期,首屏渲染不为数千标题多付数千个零尺寸 Visual 的布局成本)。</summary>
-    private void MaterializeHeadingMarkers()
+    /// <summary>标题所在行顶部在 <paramref name="relativeTo"/>(本视图或其滚动宿主)坐标系中的 Y;
+    /// 文档未布局时返回 null。直接用 TextPointer 的字符矩形取几何,不再往标题里塞零尺寸
+    /// InlineUIContainer——后者会成为文档里的一个"字符",让复制出的每个标题末尾多一个空格,
+    /// 并让选区/双击选词端点落在不可见对象上;同时矩形顶部才是标题行真正的顶端
+    /// (旧标记落在行尾基线,大字号标题会让"当前标题"晚触发一个行高)。</summary>
+    private double? GetHeadingTop(Paragraph paragraph, System.Windows.Media.Visual relativeTo)
     {
-        if (_headingParagraphs is null)
+        if (DocumentScope is not { } scope)
         {
-            return;
+            return null;
         }
 
-        foreach (var paragraph in _headingParagraphs.Values)
+        try
         {
-            EnsureHeadingMarker(paragraph);
+            var rect = paragraph.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+            if (rect.IsEmpty)
+            {
+                return null;
+            }
+
+            return scope.TransformToAncestor(relativeTo).Transform(rect.TopLeft).Y;
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // 尚未进入视觉树/布局:安全忽略
         }
     }
 
-    /// <summary>M7: 惰性创建标题段落的零尺寸位置标记(幂等)。段落是 ContentElement 没有
-    /// 几何 API,标记经 TransformToVisual 提供滚动同步所需的视口位置。</summary>
-    internal static FrameworkElement EnsureHeadingMarker(Paragraph paragraph)
-    {
-        if (paragraph.Tag is FrameworkElement existing)
-        {
-            return existing;
-        }
+    /// <summary>测试用:标题行顶部在本视图坐标系中的 Y(未布局为 null)。</summary>
+    internal double? HeadingTopInView(Paragraph paragraph) => GetHeadingTop(paragraph, this);
 
-        var marker = new System.Windows.Shapes.Rectangle
+    /// <summary>测试用:标题行顶部在指定祖先(如滚动宿主)坐标系中的 Y。</summary>
+    internal double? HeadingTopIn(Paragraph paragraph, System.Windows.Media.Visual relativeTo) => GetHeadingTop(paragraph, relativeTo);
+
+    /// <summary>承载文档内容的渲染面(WPF 内部 FlowDocumentView;字符矩形以它为坐标系)。</summary>
+    private System.Windows.Media.Visual? DocumentScope
+    {
+        get
         {
-            Width = 0,
-            Height = 0,
-            Opacity = 0,
-            IsHitTestVisible = false,
-            Focusable = false,
+            if (_documentScope is null || !_documentScope.IsDescendantOf(this))
+            {
+                _documentScope = FindVisualByTypeName(this, "FlowDocumentView") as System.Windows.Media.Visual;
+            }
+
+            return _documentScope;
+        }
+    }
+
+    private ContextMenu CreateContextMenu()
+    {
+        var menu = new ContextMenu();
+        var copy = new MenuItem { Header = "复制", Command = ApplicationCommands.Copy };
+        // ContextMenu items are outside the viewer's routed-command target chain; drive the
+        // selection API directly so both entries work regardless of focus.
+        copy.Click += (_, _) =>
+        {
+            if (Selection is { IsEmpty: false } selection)
+            {
+                try
+                {
+                    Clipboard.SetText(selection.Text);
+                }
+                catch (System.Runtime.InteropServices.ExternalException)
+                {
+                    // Clipboard locked by another process.
+                }
+            }
         };
-        paragraph.Inlines.Add(new InlineUIContainer(marker));
-        paragraph.Tag = marker;
-        return marker;
+        var selectAll = new MenuItem { Header = "全选", Command = ApplicationCommands.SelectAll };
+        selectAll.Click += (_, _) =>
+        {
+            if (Document is { } document)
+            {
+                Selection?.Select(document.ContentStart, document.ContentEnd);
+            }
+        };
+        menu.Opened += (_, _) => copy.IsEnabled = Selection is { IsEmpty: false };
+        menu.Items.Add(copy);
+        menu.Items.Add(selectAll);
+        return menu;
     }
 
+    private System.Windows.Media.Visual? _documentScope;
+
+    private static DependencyObject? FindVisualByTypeName(DependencyObject parent, string typeName)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child.GetType().Name == typeName) return child;
+            if (FindVisualByTypeName(child, typeName) is { } nested) return nested;
+        }
+
+        return null;
+    }
     /// <summary>标题段落查找表(测试断言增量合并结果用)。</summary>
     internal IReadOnlyDictionary<string, Paragraph>? HeadingParagraphsForTest => _headingParagraphs;
 

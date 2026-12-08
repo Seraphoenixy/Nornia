@@ -20,6 +20,9 @@ public sealed class FakeContractGuardrailTests
         // IGitService：流式 diff / 提交 diff / 部分读取 / 初始化。默认实现由既有非流式方法回放，
         // 使新增流式能力不破坏既有手写 Fake（IGitService 的 Fake 多达数个）。
         "IGitService.GetDiffRevisionWithBlobsAsync",
+        // IGitService.GetFileContentAtSpecAsync：可选的完整侧文本读取（供 diff 跨行语法分词）；
+        // 默认返回 null 时调用方自动回退到 hunk 文本，因此既有测试替身无需强制实现。
+        "IGitService.GetFileContentAtSpecAsync",
         // IGitService.GetStatusAsync(int maximumEntries,...):条目上限重载由无上限重载回放。默认实现
         // 会忽略上限,所以任何驱动降级 UI 的 Fake 必须显式覆写它(FakeGitService 已覆写并记录上限,
         // 由 ScmLargeChangesDegradationTests 断言上限真的传到服务)。

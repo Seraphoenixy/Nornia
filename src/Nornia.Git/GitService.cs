@@ -202,6 +202,11 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
         return $"worktree|{unstagedIndex}|{worktree}";
     }
 
+    /// <summary>所有读 diff 的命令共用的稳定选项:用户的 git 配置不得改变输出格式。
+    /// <c>color.ui=always</c> 会往内容里混入 ANSI 转义;<c>diff.noprefix</c>/<c>diff.mnemonicPrefix</c>
+    /// 会去掉或改写 a/ b/ 前缀,导致旧路径解析出错,更会让喂给 <c>git apply</c> 的块补丁因路径前缀
+    /// 不符而应用失败(暂存/还原块)。命令行选项优先于配置。</summary>
+    private static readonly string[] StableDiffOptions = ["--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
     public async IAsyncEnumerable<GitDiffEvent> StreamDiffAsync(
         string repositoryPath,
         string path,
@@ -257,7 +262,7 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
 
         var arguments = new List<string> { "-C", repositoryPath, "diff" };
         if (staged) arguments.Add("--cached");
-        arguments.Add("--no-ext-diff");
+        arguments.AddRange(StableDiffOptions);
         if (ignoreWhitespaceEndOfLine) arguments.Add("--ignore-space-at-eol");
         arguments.Add($"--unified={DiffReviewContextLines}");
         arguments.Add("--");
@@ -336,7 +341,8 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
             arguments.Add("--cached");
         }
 
-        arguments.AddRange(["--no-ext-diff", $"--unified={DiffReviewContextLines}"]);
+        arguments.AddRange(StableDiffOptions);
+        arguments.Add($"--unified={DiffReviewContextLines}");
         if (paths is { Count: > 0 })
         {
             arguments.Add("--");
@@ -362,7 +368,8 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
             arguments.Add("--cached");
         }
 
-        arguments.AddRange(["--no-ext-diff", $"--unified={DiffReviewContextLines}"]);
+        arguments.AddRange(StableDiffOptions);
+        arguments.Add($"--unified={DiffReviewContextLines}");
         if (paths is { Count: > 0 })
         {
             arguments.Add("--");
@@ -897,9 +904,26 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
             repositoryPath,
             ["log", "-n", Math.Clamp(count, 1, 200).ToString(), "--topo-order", "--decorate=full", "--shortstat", $"--pretty=format:{GitLogParser.Format}"],
             cancellationToken: cancellationToken,
+            allowFailure: true,
             readOnly: true);
+        if (!result.IsSuccess)
+        {
+            // 全新 init 的分支尚无提交:git log 报 "does not have any commits yet"(旧版本为
+            // "bad default revision 'HEAD'")。这是正常的空历史状态,不是读取失败。
+            if (IsUnbornHeadError(result.StandardError))
+            {
+                return [];
+            }
+
+            throw GitOperationException.FromResult("git log", result.StandardOutput, result.StandardError);
+        }
+
         return GitLogParser.Parse(result.StandardOutput);
     }
+
+    private static bool IsUnbornHeadError(string standardError) =>
+        standardError.Contains("does not have any commits yet", StringComparison.OrdinalIgnoreCase)
+        || standardError.Contains("bad default revision", StringComparison.OrdinalIgnoreCase);
 
     public Task<IReadOnlyList<GitCommitInfo>> GetIncomingCommitsAsync(
         string repositoryPath, string upstreamReference, int count = 30, CancellationToken cancellationToken = default) =>
@@ -1378,6 +1402,37 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
         return await CollectDiffAsync(StreamCommitFileDiffAsync(repositoryPath, commitHash, path, cancellationToken: cancellationToken), cancellationToken);
     }
 
+    public async Task<string?> GetFileContentAtSpecAsync(
+        string repositoryPath,
+        string gitSpec,
+        string path,
+        int maxBytes = 2 * 1024 * 1024,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryPath)
+            || string.IsNullOrWhiteSpace(gitSpec)
+            || string.IsNullOrWhiteSpace(path)
+            || maxBytes <= 0)
+        {
+            return null;
+        }
+
+        var normalizedPath = path.Replace('\\', '/');
+        var result = await RunGitAsync(
+            repositoryPath,
+            ["show", $"{gitSpec}:{normalizedPath}"],
+            cancellationToken,
+            allowFailure: true,
+            readOnly: true,
+            maximumOutputBytes: maxBytes).ConfigureAwait(false);
+        if (!result.IsSuccess || result.OutputTruncated || result.StandardOutput.IndexOf('\0') >= 0)
+        {
+            return null;
+        }
+
+        return result.StandardOutput;
+    }
+
     public async IAsyncEnumerable<GitDiffEvent> StreamCommitFileDiffAsync(
         string repositoryPath,
         string commitHash,
@@ -1391,11 +1446,11 @@ public sealed partial class GitService(IProcessRunner processRunner) : IGitServi
         var whitespaceArgument = ignoreWhitespaceEndOfLine ? "--ignore-space-at-eol" : null;
         string[] diffArguments;
         if (commitHash.Contains("...")) diffArguments = whitespaceArgument is null
-            ? ["diff", "--no-ext-diff", $"--unified={DiffReviewContextLines}", commitHash, "--", path]
-            : ["diff", "--no-ext-diff", "--ignore-space-at-eol", $"--unified={DiffReviewContextLines}", commitHash, "--", path];
+            ? ["diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", $"--unified={DiffReviewContextLines}", commitHash, "--", path]
+            : ["diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-space-at-eol", $"--unified={DiffReviewContextLines}", commitHash, "--", path];
         else diffArguments = whitespaceArgument is null
-            ? ["show", "--no-ext-diff", $"--unified={DiffReviewContextLines}", "--format=", commitHash, "--", path]
-            : ["show", "--no-ext-diff", "--ignore-space-at-eol", $"--unified={DiffReviewContextLines}", "--format=", commitHash, "--", path];
+            ? ["show", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", $"--unified={DiffReviewContextLines}", "--format=", commitHash, "--", path]
+            : ["show", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-space-at-eol", $"--unified={DiffReviewContextLines}", "--format=", commitHash, "--", path];
         var arguments = new List<string> { "-C", repositoryPath };
         arguments.AddRange(diffArguments);
         var parser = new GitDiffStreamParser(path, false);

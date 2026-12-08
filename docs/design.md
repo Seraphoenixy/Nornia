@@ -333,25 +333,25 @@ Desktop 是功能模块的组合根，通过依赖注入创建页面 ViewModel�
 
 Desktop 采用统一的 VS Code 外壳（`MainWindow`）：[48px Activity Bar | 二级左侧栏（共享列，可拖动分隔条调整宽度，页面无侧栏时整列收起）| 主内容区]。活动栏提供五个顶层入口：环境管理、资源管理器、源代码管理、项目管理、设置。每个顶层页通过 `PageViewModel.Sidebar` 虚属性提供自己的二级左侧栏数据，**侧栏视图由 `App.xaml` 的隐式 `DataTemplate`（`DataType={x:Type vm:XxxPageViewModel}` → `views:XxxSidebarView`）定位**——窗口只按 `page.GetType()` 取模板并把 `DataContext` 设为该页，因此新增一个带侧栏的页面只需加一个模板（1 处改动），不必回头改视图物化代码（此前是手写类型判断链，3 处改动；由 `ArchitectureGuardrailTests` 卡住）。设置页无侧栏，内容占满全宽。「刷新当前页」（Ctrl+R / 命令面板）由 `PageViewModel.RefreshActiveViewAsync()` 虚方法承担，页面各自决定“刷新”的含义，窗口不再对具体 VM 类型做 switch。活动栏徽标：环境管理=问题数、源代码管理=Git 更改数、项目管理=已登记项目数。
 
-**标题栏（命令中心）。** 标题栏自左至右：Logo + 完整菜单条（文件/编辑/选择/查看/转到/运行/终端/帮助，菜单项经命令平台 `Commands[id]` 绑定并显示 `InputGestureText` 快捷键）、居中「返回/前进 + 工作区命令中心」胶囊（`TitleBarCommandCenterBackgroundBrush` 三主题令牌：深/浅为半透明 tint，高对比为实心面）、右侧布局切换（左边栏/底栏按钮，激活态字形高亮）与窗口控制按钮。窗口控制采用紧凑形态：字形 `IconClose`（12）+ `DpiHelper` 系统按钮盒 32×28（DPI 缩放），不再沿用 46×34 的系统尺寸。
+**标题栏（命令中心）。** 标题栏自左至右：Logo + 完整菜单条（文件/编辑/选择/查看/转到/运行/终端/帮助，菜单项经命令平台 `Commands[id]` 绑定并显示 `InputGestureText` 快捷键）、返回/前进 + 工作区命令中心胶囊（`TitleBarCommandCenterBackgroundBrush` 三主题令牌：深/浅为半透明 tint，高对比为实心面；命令中心在标题栏中段槽内拉伸、上限 `SizeCommandPalette`，窄窗口下收缩而不是压住菜单或窗口按钮，命令面板宽度取按钮实际宽度）、右侧布局切换（左边栏/底栏按钮，激活态字形高亮）与窗口控制按钮。窗口控制采用紧凑形态：字形 `IconClose`（12）+ `DpiHelper` 系统按钮盒 32×28（DPI 缩放），不再沿用 46×34 的系统尺寸。
 
 **内存导航历史。** 顶栏「后退/前进」维护内存级导航栈（容量 100，不持久化）：每次页面切换、环境页小节切换或工作区标签切换记录一段 `NavLocation`（活动栏目标 ID + 环境小节 + 标签键 + 编辑器文件路径），同一位置去重不入栈；前进栈在新导航时清空。回放时按「活动栏目标 → 环境页小节 → 工作区标签」顺序应用，已关闭的文件标签按路径重开（文件仍存在时），回放期间屏蔽历史记录避免回放本身再次入栈。
 
 **响应式侧栏语义。** 窄窗口的自动收起只是「窗口太窄」的临时隐藏：此时显式切换（顶栏按钮或 Ctrl+B）意味着用户要重新打开侧栏——清除自动收起标记并显式显示，避免窗口加宽后侧栏意外复活；再切换一次则是显式隐藏，加宽后同样不复活。
 
-资源管理器页（`ExplorerPageViewModel`，顶层「资源管理器」）是统一的项目状态所有者：二级左侧栏为工作区文件树（`WorkspaceViewModel`/`WorkspaceView`），主内容区为共享编辑器（`EditorAreaView`）。`OpenProjectPathAsync` 是打开项目的唯一入口，一次调用同步四处——资源管理器加载文件树、终端切换工作目录、Git 仓库路径与项目登记并刷新；同时把项目工作流上下文（`Projects.ProjectPath`/`ProjectName`）指向同一目录，保证资源管理器「检查环境」与项目页检查的是同一个项目。资源管理器侧边栏顶部保留「项目」分区展示当前项目与环境状态（✓/⚠），打开工作区时根目录默认展开。上下文经 `ProjectWorkspaceService` 发布给所有页面，**并发**等待每个订阅者（见「超大工作树」一节）：源代码管理读 `git status` 的秒级开销不再排在资源管理器的目录枚举之前。Dashboard 的 `NavigationTargets.Projects` 任务携带上下文（check / repair / new / repair:project=…）跳转到「项目管理」并转发给项目工作流；项目目录行的「打开」经 `NavigationTargets.Explorer` 路由回资源管理器页。
+资源管理器页（`ExplorerPageViewModel`，顶层「资源管理器」）是统一的项目状态所有者：二级左侧栏为工作区文件树（`WorkspaceViewModel`/`WorkspaceView`），主内容区为共享编辑器（`EditorAreaView`）。文件树展开/折叠按受影响区间增量拼接并复用行对象；手动刷新就地协调已加载目录，保留展开态、选区、行对象与滚动锚点，不再把整棵树收回根级重画；活动编辑器切换触发的定位在目标行已投影时只改选区与滚动，不重建整表，目标行已完整可见时视图不滚动也不居中（`RefreshCommand_PreservesExpansionSelectionAndRowObjects`、`RevealNodeAsync_AlreadyProjectedRow_DoesNotResyncTheWholeTree`、`RevealNodeAsync_ProjectedSiblingRow_SelectsWithoutResync`、`IsRowFullyVisible_OnlyTrueInsideTheViewport`）。参考线可见性只跟 `nornia.explorer.treeGuides` 设置，鼠标进入/离开不再切换，避免整片可见行因指针移动重绘；只有 `files.exclude` 变化才重扫目录，切换参考线或紧凑模式等设置不触发目录枚举（`ExplorerTreeGuidesChange_DoesNotReconcileOrRebuildTheTree`）。`OpenProjectPathAsync` 是打开项目的唯一入口，一次调用同步四处——资源管理器加载文件树、终端切换工作目录、Git 仓库路径与项目登记并刷新；同时把项目工作流上下文（`Projects.ProjectPath`/`ProjectName`）指向同一目录，保证资源管理器「检查环境」与项目页检查的是同一个项目。资源管理器侧边栏顶部保留「项目」分区展示当前项目与环境状态（✓/⚠），打开工作区时根目录默认展开。上下文经 `ProjectWorkspaceService` 发布给所有页面，**并发**等待每个订阅者（见「超大工作树」一节）：源代码管理读 `git status` 的秒级开销不再排在资源管理器的目录枚举之前。Dashboard 的 `NavigationTargets.Projects` 任务携带上下文（check / repair / new / repair:project=…）跳转到「项目管理」并转发给项目工作流；项目目录行的「打开」经 `NavigationTargets.Explorer` 路由回资源管理器页。
 
 「项目管理」页（`ProjectsViewModel`）的二级左侧栏是 VS Code 风格的项目目录列表：标题栏有「刷新列表」与「登记项目」，每个项目行显示健康徽标/名称/路径/上次检查时间，行内提供「打开」（在资源管理器中打开，同步资源管理器与终端）、「在编辑器中打开」（外部编辑器命令，见设置）与「移除记录」三个动作；列表下方在无项目时显示空状态。主内容区为环境检查/修复工作流（路径框 + 状态驱动的初始化/检查/预览修复/应用修复按钮 + 结果表格 + 修复计划条）。目录缺失的历史项目保留在列表中，但「打开」按钮因目录不存在而禁用。
 
-「源代码管理」页（`GitViewModel`/`GitView`，顶层「源代码管理」）恢复为 VS Code 式源码管理：二级左侧栏展示仓库状态、暂存/未暂存更改、提交、分支与历史（行内按钮经 `AncestorType=UserControl` 解析到 GitViewModel），主内容区为同一个共享编辑器（diff 标签）。`GitViewModel` 构造器注入 `EditorAreaViewModel`，`DiffOpenRequested` 直接在页内接线到共享编辑器；`StatusRefreshed` 经资源管理器页转发 `Explorer.ApplyGitStatus` 同步树装饰；「在资源管理器中显示」经 `RevealRequested` 路由回资源管理器页并 reveal 文件。侧栏「图表」面板的提交图形泳道（`GitGraphCell`）按分支语义着色：当前分支用 `GraphCurrentBranchBrush` 高亮，本地分支取 `GraphLane*` 六色相、远端分支取 `GraphRemote*` 六色相（按分支名 FNV-1a 哈希稳定取色，不同分支尽量异色），色键逐行携带（`GitGraphRow.LaneColorKeys`），延续中的泳道命中更深层分支 tip 时自该行起切换色键（分段着色——线性历史下本地分支领先跟踪远端也能一眼分辨本地段/远端段）；颜色切换精确落在圆点上：行的上半段取入色（`LaneIncomingColorKeys`，即上一行的出色）、圆点及下半段取出色，相邻两个圆点之间的连线全程单色（线的颜色由端点决定），无分支数据时回退泳道索引循环取色；圆点实心压线（无背景光晕）；几何常量集中在 `GitGraphLayout`（纯函数，可单测），与 `GitView.xaml` 的图形列宽同源。
+「源代码管理」页（`GitViewModel`/`GitView`，顶层「源代码管理」）恢复为 VS Code 式源码管理：二级左侧栏展示仓库状态、暂存/未暂存更改、提交、分支与历史（行内按钮经 `AncestorType=UserControl` 解析到 GitViewModel），主内容区为同一个共享编辑器（diff 标签）。`GitViewModel` 构造器注入 `EditorAreaViewModel`，`DiffOpenRequested` 直接在页内接线到共享编辑器；`StatusRefreshed` 经资源管理器页转发 `Explorer.ApplyGitStatus` 同步树装饰；「在资源管理器中显示」经 `RevealRequested` 路由回资源管理器页并 reveal 文件。状态发布同时推给共享编辑器：打开的 diff 标签按文件当前所属侧别（已暂存/未暂存/未跟踪/已干净）校正显示侧并重载；内部暂存、取消暂存与提交会抑制仓库监视器，文件监视器也看不到 index 变化，只能由这条推送刷新（`StatusRefresh_PushesSideChangeToOpenDiffTab`、`RepositoryStatus_IndexChange_RefreshesOpenDiffWithoutSideChange`）。侧栏「图表」面板的提交图形泳道（`GitGraphCell`）按分支语义着色：当前分支用 `GraphCurrentBranchBrush` 高亮，本地分支取 `GraphLane*` 六色相、远端分支取 `GraphRemote*` 六色相（按分支名 FNV-1a 哈希稳定取色，不同分支尽量异色），色键逐行携带（`GitGraphRow.LaneColorKeys`），延续中的泳道命中更深层分支 tip 时自该行起切换色键（分段着色——线性历史下本地分支领先跟踪远端也能一眼分辨本地段/远端段）；颜色切换精确落在圆点上：行的上半段取入色（`LaneIncomingColorKeys`，即上一行的出色）、圆点及下半段取出色，相邻两个圆点之间的连线全程单色（线的颜色由端点决定），无分支数据时回退泳道索引循环取色；圆点实心压线（无背景光晕）；几何常量集中在 `GitGraphLayout`（纯函数，可单测），与 `GitView.xaml` 的图形列宽同源。
 
 「源代码管理」页的 VS Code 对齐增强：
 
 - **分支/同步状态**：提交框上方显示当前分支、上游短名与 ↑/↓ 领先落后计数（结构化 `CurrentBranch`/`AheadCount`/`BehindCount`，不再解析摘要字符串）；有待拉取/待推送时同步按钮高亮（`NeedsSync`）。
-- **更改列表树状/平铺布局**：`ScmLayout` 列表/树状切换（VS Code 标题栏视图按钮）。树状布局把更改按目录分组为文件夹行 + 缩进文件行（`ScmFolderNode`/`ScmFileNode`），目录折叠态会话级保存；平铺与树状共用同一套多选（Ctrl/Shift）与批量暂存/取消暂存/丢弃命令，未暂存列表另支持把文件行**拖入已暂存分区**执行 `git add`。
+- **更改列表树状/平铺布局**：`ScmLayout` 列表/树状切换（VS Code 标题栏视图按钮）。树状布局把更改按目录分组为文件夹行 + 缩进文件行（`ScmFolderNode`/`ScmFileNode`），目录折叠态会话级保存；平铺与树状共用同一套多选（Ctrl/Shift）与批量暂存/取消暂存/丢弃命令，未暂存列表另支持把文件行**拖入已暂存分区**执行 `git add`。两种布局下单击已选中的文件行都会再次打开其预览 diff：选中项不变不会触发选择回调，由视图在按下/释放仍命中同一行时补发（`GitFlatChangeRows_ReopenDiffWhenTheSelectedRowIsClickedAgain`、`GitTreeChangeRows_ReopenDiffWhenTheSelectedRowIsClickedAgain`）。
 - **提交与同步**：提交按钮为拆分菜单——提交 / 提交并推送（提交后直接推送，不要求工作区干净）/ 提交并同步（提交后先快进拉取再推送）；独立命令 获取（`fetch`，不动工作树）/ 拉取 / 推送 / 安全同步（拒绝脏工作区，快进拉取成功后才推送）。认证策略：Nornia 永不接受或存储凭据，push/pull 依赖 Git Credential Manager 读取 Windows 凭据管理器。
 - **传入/传出更改**：有上游时，最近提交图以虚线空心节点标出同步范围：「传出的更改 + 当前分支」位于本地 tip；远端独有提交占据独立泳道并先行绘制，「传入的更改 + 上游分支」分界位于远端独有提交之后、共同/本地历史之前，远端泳道在该节点处汇入共同历史。不再将上游线性追加到底部，也不再压缩成顶部计数行。边界行仍可展开并懒加载该范围的**净文件影响**（`git diff --name-status HEAD...upstream` / `upstream...HEAD`——自合并基到上游/本地的净变化，同一文件被多个提交修改只计一次）；提交集合或「上游|ahead|behind」签名变化时重建，静默刷新不清空、不闪烁。
-- **贮藏（Stash）**：侧栏「贮藏」分区列出 `git stash list`，支持贮藏全部更改（含未跟踪）、应用并移除（pop）、丢弃（二次确认）。
+- **贮藏（Stash）**：侧栏「贮藏」分区列出 `git stash list`，支持贮藏全部更改（含未跟踪）、应用并移除（pop）、丢弃（二次确认）；长贮藏消息在行内以省略号截断，列表禁用横向滚动，应用/丢弃按钮保持在可视区内。
 - **自动刷新**：`GitRepositoryWatcher`（递归 `FileSystemWatcher`，200ms 尾部去抖、UI 线程派发）监听工作树变化静默刷新 SCM 状态（受 `git.autorefresh` 设置控制）。`.git` 目录只放行影响可见状态的路径（`index`、`HEAD`、`packed-refs`、`FETCH_HEAD`、`ORIG_HEAD`、`MERGE_HEAD`、`CHERRY_PICK_HEAD`、`refs\`、`rebase-*`），忽略 object/lock/log 抖动；git 读写操作前后打开 250ms 抑制窗口，`.git\index` 事件在窗口内丢弃（git 自身回写 index stat cache 不会触发刷新循环），而外部的 HEAD/refs 切换仍能立即捕获。监视器错误（缓冲区溢出/目录移除）时停止监听并发一次通知，视图进入降级态，目录恢复后下次刷新重新附着——这类通知只触发状态读取，不再升级为全量加载（见下）。`git.fsmonitor`（默认关闭）把 `-c core.fsmonitor=true` 传给状态读取：git 会为该仓库常驻一个 `fsmonitor--daemon`，因此必须由用户显式开启。
 - **历史增强**：分页加载（每页 30 条，「加载更多」）、复制变更路径/分支名/提交哈希/提交主题（多选）、复制 git 日志文件路径；选中提交文件在共享编辑器打开提交 diff（`diff:<hash>:<path>` 标签键去重）。
 
@@ -374,13 +374,13 @@ Desktop 采用统一的 VS Code 外壳（`MainWindow`）：[48px Activity Bar | 
 资源管理器与共享编辑器区以 VS Code 工作台的方式整合在一个「编辑器组」内：
 
 - **共享编辑器区**（`EditorAreaViewModel`/`EditorAreaView`）：资源管理器与源代码管理页共用同一单例，资源管理器打开文件 → 只读内容标签（`FilePreviewTab`），源代码管理选中更改/提交文件 → `DiffTab`（行内/分栏布局，容量分层见 13.2，流式加载见 13.5）。该模块按职责分文件（均为纯移动，类型名与 namespace 未变）：`EditorAreaViewModel.cs`（标签编排、布局持久化、窗口化/重载协调）、`EditorTabModels.cs`（`EditorTabItem` 基类与 `EditorFoldRequest`/`BreadcrumbSegment` 等模型）、`FilePreviewTab.cs`、`DiffTab.cs`（后两者是 `: EditorTabItem` 的独立顶层类型）。diff 标签有明确的「加载中 / 无差异 / 有差异」三态：加载完成后即使为空（二进制、空文件或失败）也会退出「加载 diff 中…」空状态。资源管理器的「查看更改」用 `GitViewModel.RepositoryPath` + `Explorer.GetGitInfo` 构造 `GitDiffRequest` 后同样送入共享编辑器。
-- **资源管理器 Git 装饰**：`WorkspaceViewModel.ApplyGitStatus` 把 `GitRepositoryStatus`（暂存/未暂存/未跟踪）映射为 `relativePath → (字母, staged/untracked)`，`WorkspaceNode` 通过共享的 `WorkspaceStatusSource` 在懒加载树的节点上渲染状态字母（M/A/D/? 等，颜色对齐 diff 配色）与「含更改」文件夹圆点；状态来源为 `GitViewModel.StatusRefreshed`（源代码管理页每次刷新后触发），由 `ExplorerPageViewModel` 接线驱动装饰。相对路径统一使用 `/` 分隔以匹配 git 输出。资源管理器行交互符合 VS Code：单击文件夹行切换展开/折叠（由视图层处理，勾选箭头仍可用），单击文件行在共享编辑器区打开展示标签。
+- **资源管理器 Git 装饰**：`WorkspaceViewModel.ApplyGitStatus` 把 `GitRepositoryStatus`（暂存/未暂存/未跟踪）映射为 `relativePath → (字母, staged/untracked)`，`WorkspaceNode` 通过共享的 `WorkspaceStatusSource` 在懒加载树的节点上渲染状态字母（M/A/D/? 等，颜色对齐 diff 配色）与「含更改」文件夹圆点；状态来源为 `GitViewModel.StatusRefreshed`（源代码管理页每次刷新后触发），由 `ExplorerPageViewModel` 接线驱动装饰。相对路径统一使用 `/` 分隔以匹配 git 输出。资源管理器行交互符合 VS Code：单击文件夹行切换展开/折叠（由视图层处理，勾选箭头仍可用），单击文件行在共享编辑器区打开展示标签；单击已选中的文件行会再次打开其预览（选中项不变不触发选择回调，由视图在按下/释放仍命中同一行时补发，`ExplorerTree_ReopensPreviewWhenTheSelectedFileRowIsClickedAgain`）；键盘操作 `Enter` 把文件打开为常驻标签、切换文件夹，`→`/`←` 展开/折叠当前文件夹（文件夹行选中会被清空，目标行按焦点回退，`WorkspaceView`）。搜索结果树沿用同一套行手势：单击容器行（工作区/文件夹/含匹配的文件）切换展开/折叠，匹配行单击打开预览、双击固定打开（`SearchTreeInteractionTests`、`SearchRows_ToggleContainersOnSingleClickLikeTheOtherTrees`）。
 
 | 页面 | 接入能力 |
 | --- | --- |
 | Dashboard | 持久化 Runtime 数量、开发工具数量、已登记项目数量、环境异常数量 |
 | Runtime | 扫描 .NET SDK、.NET Desktop Runtime、Node.js、Python、Java、Visual C++ Redistributable、Windows App Runtime（含损坏态检测）；安装/移除/升级经软件包 Provider，升级按架构对齐，「更新不适用」降级为警告跳过 |
-| 开发工具 | 扫描、安装、移除和升级 .NET SDK、Git |
+| 开发工具 | 扫描、安装、移除和升级 .NET SDK、Git；选中带扩展生态的工具时，扩展依赖面板的批量操作固定在右侧，筛选/安装输入按剩余宽度折行（`ToolsViewLayoutTests`） |
 | Packages | 软件包搜索、已安装清单、安装、卸载、升级（默认 Winget，可选 Scoop/Chocolatey 自动选择） |
 | 缓存管理 | 扫描 AppData 与用户根目录中的应用/开发工具缓存；不关联软件包，按目录名称推测应用/生态分类并汇总。分类表与缓存明细表通过可拖动水平分隔条布局，单击分类只显示其明细；整格可点击的居中复选框实时决定分类行的清理数量与空间，并支持对当前分类全选/全不选，确认后仅清理勾选内容 |
 | Projects | 已登记项目、选择目录、初始化 `Nornia.yaml`、环境检查、修复计划、确认后应用修复（含批次追踪/回滚）、打开、刷新、移除项目记录 |
@@ -509,16 +509,17 @@ Dashboard 同时承担任务中心职责：根据持久化的项目健康状态�
 
 ### 13.4 编辑器表面
 
-`CodeDocumentView`（AvalonEdit 封装）提供：
+`CodeDocumentView`（`ReadOnlyCodeViewport` 自绘只读视口）提供：
 
-- **Ctrl+滚轮缩放**：代码区独占，钳制范围，字号写回设置（显示字号 = `editor.fontSize` 作者字号 × 界面缩放倍率，随分辨率/`nornia.appearance.uiScale` 缩放；持久化只写作者字号）；
-- **折叠**：`CodeFoldingStrategy` 按语言推导可折叠区间（C#/C 族括号、JSON 含数组、XML/XAML 多行元素、缩进语言、Markdown 标题段；缩进/括号语言合并 `#region`/`#endregion` 显式区域，总区域 5000 上限），纯文本逻辑可单测；`FoldingRegions`（vscode-main `foldingRanges` 同构：parent/level/命中查询）承担区域几何与层级；**折叠栏** `FoldGutterMargin` 是行号与内容之间的 chevron 列——展开 ▾/折叠 ▸、悬停高亮、点击 chevron 切换、点击被折叠内容行展开最近外层（对齐 vscode foldingDecorations），折叠段首行整行半透明背景（`CodeFoldBackgroundBrush`）+ AvalonEdit "…" 占位；`editor.folding` 开关折叠栏与折叠；折叠态随阅读态捕获/恢复；
-- **大纲**：按 `OutlineKind` 解析符号（类/方法/成员等），大纲面板 + 过滤框，符号导航居中定位；
+- **Ctrl+滚轮缩放**：代码区独占，钳制范围，字号写回 User 作用域（显示字号 = `editor.fontSize` 作者字号 × 界面缩放倍率，随分辨率/`nornia.appearance.uiScale` 缩放；持久化只写作者字号）。字号与 `editor.fontFamily` 是工作台级阅读偏好：任一处缩放立即应用到全部已打开的文件预览与 Diff 标签，设置快照的语言上下文不参与字号过滤，新开标签从最新全局值起步（`ZoomingOnePreviewTab_AppliesToPreviewsOfOtherLanguages`、`ZoomingPreviewOrDiff_KeepsOneSharedFontSize`、`UserCommitFromLanguageSession_ReachesOtherLanguageSessionsInSameWorkspace`）；
+- **折叠**：`CodeFoldingStrategy` 按语言推导可折叠区间（C#/C 族括号、JSON 含数组、XML/XAML 多行元素、缩进语言、Markdown 标题段；缩进/括号语言合并 `#region`/`#endregion` 显式区域，总区域 5000 上限），纯文本逻辑可单测；`FoldingRegions`（vscode-main `foldingRanges` 同构：parent/level/命中查询）承担区域几何与层级；**折叠栏**是行号与内容之间的 chevron 列——展开 ▾/折叠 ▸、悬停高亮、点击 chevron 切换、点击被折叠内容行展开最近外层（对齐 vscode foldingDecorations），折叠段首行整行半透明背景（`CodeFoldBackgroundBrush`）+ "…" 占位；点击 chevron 切换折叠时以被点击行在视口中的纵坐标为锚点（`ReadOnlyCodeViewport.ToggleFoldAtLine`），其上方文字不移动；折叠/展开时起始行之前已实测的换行行数原样保留，重新估算不会改变上方行索引；文档接近末尾时折叠使内容总高缩短，允许垂直偏移暂时超过滚动条最大值、在视口底部留白，直到用户再次滚动（`CodeViewportFoldAnchorTests`）；`editor.folding` 开关折叠栏与折叠；折叠态随阅读态捕获/恢复；
+- **阅读锚点**：自动换行开关、字号/字体变化，以及折行模式下的宽度变化都会重算行高或折行数；重算前捕获视口顶端所在的文档行、折行子行与其行内像素偏移，重算后恢复。关闭换行时若顶端位于折行子行，子行合并后只能保持到所属文档行（至多一个子行高度的位移），其余情况文档行停在原视口坐标（`CodeViewportReadingAnchorTests`）。
+- **大纲**：按 `OutlineKind` 解析符号（C# 命名空间/类型/方法/构造/属性/字段/事件/枚举成员/操作符/委托；XML 元素；JSON 属性；Python 类与函数；YAML 映射键；Markdown 标题），大纲面板 + 过滤框，符号导航定位到声明标识符的行列并居中；大纲树禁用横向滚动，长符号名以省略号截断，点击/揭示活动符号只改变纵向偏移；
 - **Markdown 渲染**：`.md` / `.markdown` 文件在完整容量层级默认显示 WPF 原生 Markdown 预览，源码按钮切回 AvalonEdit；Markdig AST 映射到 FlowDocument，支持标题、列表、引用、表格、任务列表、脚注、代码块、本地相对图片、链接和安全 HTML 白名单。数学扩展支持 `$...$` / `$$...$$` 与 `\(...\)` / `\[...\]`，由 WpfMath 绘制常用 TeX；单公式失败时保留原文，图表/脚本/远程媒体安全降级，不执行外部内容。窗口化或摘要大文件不构建完整 AST，自动保持源码模式；预览/源码模式与阅读位置按标签状态恢复。
 - **迷你地图**：全文档缩略（`MinimapLayout` 纯几何：每行 ≥1px 钳制，大文档在条带内滚动），行密度着色，视口框可点击/拖拽导航；默认关闭（`editor.minimap.enabled`）；
 - **查找**：内容内搜索（匹配数上限保护），全部匹配 + 当前匹配双层背景标记，「3 / 40」计数器，上/下一个匹配，大小写/全词/正则/所选范围（非法正则红字报错，详见 §16.3），**转到行**（`行` 或 `行:列`，越界钳制、居中 + 瞬态整行强调）；
 - **行号栏**：VS Code 式——光标行行号着色；缩进参考线（每 4 列一竖线，主题化）；
-- **阅读态**：滚动/光标/折叠/搜索词在预览失去编辑器时捕获为 `EditorViewState`，按工作区持久化到 `state.json`，重开标签恢复。
+- **阅读态**：滚动/光标/折叠/搜索词在预览失去编辑器时捕获为 `EditorViewState`，按工作区持久化到 `state.json`，重开标签恢复。搜索词只挂起、不执行查找：用户打开查找框（Ctrl+F）时才回填输入框并重算匹配，恢复阶段不把当前匹配置为 0，避免新预览一打开就选中并居中首个匹配（`OpenFile_RestoresFindTextOnlyWhenFindBarOpens`）。
 
 ### 13.5 Diff 呈现
 
@@ -528,7 +529,7 @@ Dashboard 同时承担任务中心职责：根据持久化的项目健康状态�
 - **字符级差异**：`IntralineDiffBuilder` 在 Git 提供的更改对内运行有界 Myers 字符 diff（≤16K 字符、编辑距离 ≤512、50ms 时间预算，越界回退整行高亮），绝不改动 hunk 上下文与行号权威；
 - **概览尺**：右侧细 gutter 绘制变更分布与当前光标行/查找匹配；
 - **更改导航**：连续增删块计数，「上一个/下一个更改」（Alt+F5 / Shift+Alt+F5）居中定位并显示「n / m」；
-- **摘要与状态**：顶栏「+N −M」增删统计、diff 来源标签（暂存/未暂存/未跟踪/提交 short-hash）、标签状态标记（加载中/无差异/有差异三态）；并排模式同步滚动；
+- **摘要与状态**：顶栏「+N −M」增删统计、diff 来源标签（暂存/未暂存/未跟踪/提交 short-hash）、标签状态标记（加载中/无差异/有差异三态）；路径超出可用宽度时顶栏自动滚到右端，保留文件名、来源与增删统计（`DiffHeaderLayoutTests`）；并排模式同步滚动；
 - **流式加载**：`IGitService.StreamDiffAsync`/`StreamCommitFileDiffAsync` 经 `IProcessRunner.StreamLinesAsync`（无界保留输出的逐行流，500K 行硬上限，终止事件携带退出码与限流标记）增量解析（`GitDiffStreamParser`），未跟踪文件直接按「全新增」流式输出（4KB 探针 NUL 检测二进制，UTF-8 严格解码失败回退 54936）。
 
 ### 13.6 进程流式执行
@@ -570,7 +571,8 @@ Dashboard 同时承担任务中心职责：根据持久化的项目健康状态�
 - **作用域切换**（用户/工作区，工作区需已打开项目）、**语言覆盖**下拉（`[languageId]` 覆盖层）；
 - 卡片展示：来源徽标（默认值/用户/工作区覆盖/语言覆盖）、**来源链**（默认 → 用户 → 工作区 → 用户语言 → 工作区语言）、当前作用域值与有效值、按编辑类型渲染（开关/枚举/字体下拉/文本/数字/JSON 结构——字体下拉逐项用自身字形预览并标注未安装），内联校验错误；
 - 每键操作：重置（按作用域删键）、复制 Id、**分类恢复**、**布局恢复**（清 `state.json` 布局字段）；
-- **冲突处理**：同键并发修改时顶部冲突条 + 逐项「重新加载 / 使用磁盘值 / 保留本地 / 复制差异」；
+- **冲突处理**：同键并发修改时顶部冲突条 + 逐项「重新加载 / 使用磁盘值 / 保留本地 / 复制差异」；冲突文案折行显示，不挤掉按钮；
+- **窄页面布局**：过滤工具条（作用域/键盘快捷方式/搜索/语言覆盖）按可用宽度折行，页面窄于约 770px（窗口最小宽度 + 展开侧栏）时语言覆盖仍保持在可视区内（`SettingsLayoutTests`）；
 - 更改按键即提交（事务自动保存，保存状态提示）。
 
 ## 15. 命令平台与快捷键
@@ -595,7 +597,7 @@ Dashboard 同时承担任务中心职责：根据持久化的项目健康状态�
 
 ### 15.3 命令清单与 QuickInput
 
-`DesktopCommandBootstrapper` 注册约 30 个命令（弱引用 MainViewModel，描述符不持有 UI 状态）：命令面板（`workbench.action.showCommands`，Ctrl+Shift+P）、快速打开（`workbench.action.quickOpen`，Ctrl+P）、打开设置（Ctrl+,）、键盘快捷方式（Ctrl+K Ctrl+S）、打开项目目录、主题切换×3、关于、切换侧栏（Ctrl+B）、切换面板（Ctrl+J）、关闭活动编辑器（Ctrl+W，terminalFocus 时路由到终端会话）、上一个/下一个编辑器（Ctrl+PgUp/PgDn）、终端新建/切换/聚焦/清除/关闭、复制所选（Ctrl+C，非输入焦点）、全选（Ctrl+A）、输出清除、显示输出/问题/终端面板、刷新活动视图（F5）、活动栏 1-8 定位（Ctrl+1..8）、Diff 上/下一个更改（Alt+F5 / Shift+Alt+F5，`activeEditor == diff`）。
+`DesktopCommandBootstrapper` 注册约 30 个命令（弱引用 MainViewModel，描述符不持有 UI 状态）：命令面板（`workbench.action.showCommands`，Ctrl+Shift+P / F1）、快速打开（`workbench.action.quickOpen`，Ctrl+P）、在文件中查找（Ctrl+Shift+F）、资源管理器（Ctrl+Shift+E）、源代码管理（Ctrl+Shift+G）、后退/前进（Alt+← / Alt+→，`!terminalFocus`）、打开设置（Ctrl+,）、键盘快捷方式（Ctrl+K Ctrl+S）、打开项目目录、主题切换×3、关于、切换侧栏（Ctrl+B）、切换面板（Ctrl+J）、关闭活动编辑器（Ctrl+W，terminalFocus 时路由到终端会话）、上一个/下一个编辑器（Ctrl+PgUp/PgDn）、终端新建/切换/聚焦/清除/关闭、复制所选（Ctrl+C，非输入焦点）、全选（Ctrl+A）、输出清除、显示输出/问题/终端面板、刷新活动视图（F5）、活动栏 1-8 定位（Ctrl+1..8）、Diff 上/下一个更改（Alt+F5 / Shift+Alt+F5，`activeEditor == diff`）。
 
 `QuickInputViewModel` 是纯逻辑 QuickInput（无 WPF 依赖，可单测）：顶居中输入框 + 可过滤列表；过滤 = 子串（标题/详情）或标题模糊子序列（VS Code 风格）；首项预选使 Enter 立即确认。命令面板行 = 注册表命令（标题 · 分类 · Id · 主绑定），快速打开行 = 工作区文件枚举（上限 5000，跳过 `.git`/`bin`/`obj`/`node_modules`/`.vs`/`packages` 与不可读目录），选中即打开预览标签。
 
@@ -607,18 +609,18 @@ Dashboard 同时承担任务中心职责：根据持久化的项目健康状态�
 
 ### 16.1 标签条（EditorGroupView）
 
-- **单区标签条**：全部标签在同一可滚动条带；固定（pinned）标签置左（`TogglePinCommand` 重排固定块在前，Pin 字形标记），溢出时等宽收缩省略号（`UpdateTabSizing` 检测内部 ScrollViewer 溢出）；中键关闭；`SelectionMode=Extended` 支持多选批量关闭（右键"关闭所选"）。
+- **单区标签条**：全部标签在同一可横向滚动的条带；固定（pinned）标签置左（`TogglePinCommand` 重排固定块在前，Pin 字形标记），标签名以省略号截断；溢出时用滚轮横向移动，右端「⋯」按钮按最近使用列出全部标签；横向滚动条不占用标签条高度（全局横向滚动条高 8px，会把 35px 标签底部裁掉，`EditorTabStripLayoutTests`）；中键关闭；右键菜单提供拆分、固定/取消固定、转正、复制路径、关闭其他/右侧/全部。
 - **Ctrl+Tab / Ctrl+Shift+Tab 最近编辑器切换器**：`EditorGroupsViewModel` 维护工作台级编辑器 MRU（组选中/集合变化时 `TouchEditorMru`/`PruneEditorMru`），`MainViewModel.ShowEditorMruSwitcher` 经 QuickInput 列出最近标签，回车激活（`workbench.action.openNext/PreviousRecentlyUsedEditor`，Ctrl+Tab / Ctrl+Shift+Tab）。
 - 标签右键菜单：拆分（右/下）、关闭所选/其他/全部、固定/取消固定、转正、复制路径、在资源管理器中显示（`explorer /select`）、用外部编辑器打开。
 
 ### 16.2 面包屑（Breadcrumb）
 
-- 路径分段链（驱动器/目录/文件，过深以"…"折叠）：`EditorTabItem.BreadcrumbSegments`（`BuildBreadcrumbSegments` 逐段累计完整路径，纯函数可单测）；段点击在资源管理器定位（`RevealBreadcrumbCommand` → `explorer /select`）；Ctrl+Shift+. 聚焦面包屑，←/→ 跨段。
-- 符号段：光标行 → 大纲最近祖先符号（`CodeDocumentView.CaretLineChanged` → `FilePreviewTab.UpdateCaretLine`），斜体显示，点击打开 QuickInput 符号选择器；Diff 标签无符号段。
+- 路径分段链（驱动器/目录/文件，过深以"…"折叠）：`EditorTabItem.BreadcrumbSegments`（`BuildBreadcrumbSegments` 逐段累计完整路径，纯函数可单测）；段点击在资源管理器定位（`RevealBreadcrumbCommand` → `explorer /select`）；Ctrl+Shift+. 聚焦面包屑，←/→ 跨段。面包屑内容超出可用宽度时自动滚到右端，裁掉左侧较早的路径段，使最深目录与文件名保持可见；横向滚动条高度为 0，不占用面包屑行高（`FilePreviewBreadcrumbLayoutTests`）。
+- 符号段：光标行列 → 大纲最深包含符号（`CodeDocumentView.CaretLineChanged` → `FilePreviewTab.UpdateCaretLine(line, column)`；列号区分同一行上的相邻声明），斜体显示，点击打开 QuickInput 符号选择器；Diff 标签无符号段。
 
 ### 16.3 查找部件（FindWidget）
 
-编辑器区右上角**浮动**查找浮层（`ToolTipBackgroundBrush`+`ShadowPopupEffect`+`RadiusMd`，替代全宽栏）：输入框 + "第 N / 共 M"计数 + 上一/下一/全部高亮开关/关闭；大小写/全词/正则（非法正则显示红字错误并返回无匹配，修正后自动消失）；**find-in-selection**（`SelectionRangeProvider` 由视图注入选区范围，VM 在选区窗口内搜索并把行号重挂回全文；"所选范围"复选框按选区存在与否显隐）；`ShowAllHighlights` 关闭时隐藏全文装饰（导航计数保留）。键盘：Enter/Shift+Enter 下/上一个、F3/Shift+F3、Esc 关闭；查找栏已打开时 Ctrl+F 把焦点交回输入框；正文有选区时按 Ctrl+F 用选中文本覆盖更新搜索框（无论搜索框是否为空）。**窗口化大文件**（>8 MB）：选项同样作用于流式磁盘搜索（`FileReadOnlyDocumentSource.SearchAsync` 按行读取并支持大小写/全词/正则），上/下一个匹配落在当前窗口外时自动加载其所在窗口，匹配子集重挂为窗口内行号+偏移（全文计数保留），快速连续切换选项以原子版本令牌 + 取消令牌门控，过期搜索结果不落地。惰性加载完成前输入的查询在内容就绪后重算。
+编辑器区右上角**浮动**查找浮层（`ToolTipBackgroundBrush`+`ShadowPopupEffect`+`RadiusMd`，替代全宽栏）：输入框 + "第 N / 共 M"计数 + 上一/下一/全部高亮开关/关闭；**窄区自适应**：浮层宽度 = 源阅读区宽度 − 24（上限 360），输入框占首行，计数/按钮/选项在 `WrapPanel` 内折行，拆分编辑器或大纲展开时不绘制到相邻面板（`FilePreviewOverlayLayoutTests`）；转到行工具条同规则（宽度 = 编辑区 − 24，上限 420）。大小写/全词/正则（非法正则显示红字错误并返回无匹配，修正后自动消失）；**find-in-selection**（`SelectionRangeProvider` 由视图注入选区范围，VM 在选区窗口内搜索并把行号重挂回全文；"所选范围"复选框按选区存在与否显隐）；`ShowAllHighlights` 关闭时隐藏全文装饰（导航计数保留）。键盘：Enter/Shift+Enter 下/上一个、F3/Shift+F3、Esc 关闭；查找栏已打开时 Ctrl+F 把焦点交回输入框；正文有选区时按 Ctrl+F 用选中文本覆盖更新搜索框（无论搜索框是否为空）。输入框与选项复选框的提示不使用 ToolTip（弹层出现在控件下方时会盖住紧邻的按钮行/输入框/列表并拦截点击），改由输入框水印、可见文字与 `AutomationProperties.Name` 承担，快捷键说明留在输入水印或按钮自身的 ToolTip；`摘要/筛选/路径/提交消息/查找` 等输入框与环境、工具、软件包、项目管理页面的筛选框均遵循该规则；资源管理器、搜索结果与源代码管理列表行的完整路径提示放在行右侧，避免盖住下一行的操作按钮（`SearchInputs_DoNotUseToolTipsThatCoverAdjacentButtons`、`FilterInputs_DoNotUseToolTipsThatCoverAdjacentContent`）；搜索结果列表的键盘提示挂在结果摘要行，不挂在列表上。**窗口化大文件**（>8 MB）：选项同样作用于流式磁盘搜索（`FileReadOnlyDocumentSource.SearchAsync` 按行读取并支持大小写/全词/正则），上/下一个匹配落在当前窗口外时自动加载其所在窗口，匹配子集重挂为窗口内行号+偏移（全文计数保留），快速连续切换选项以原子版本令牌 + 取消令牌门控，过期搜索结果不落地。惰性加载完成前输入的查询在内容就绪后重算。
 
 ### 16.4 代码表面（CodeDocumentView / AvalonEdit）
 
@@ -636,7 +638,7 @@ Dashboard 同时承担任务中心职责：根据持久化的项目健康状态�
 - **改行 modified 着色**：并排构建时对"old=Removed ∧ new=Added"的同行对标记 `IsModified`，但两侧仍分别以 Removed 红色 / Added 绿色整行渲染（`DiffModifiedBrush` 仅作无具体侧类型时的回退，三主题同步，`DesignSystemResourceTests` 守卫）。行号右侧原有的变更加粗实线（3px，`EditorGutterAddedBrush`/`EditorGutterDeletedBrush`/`DiffModifiedBarBrush`）已按需求移除，变更识别由整行着色 + 行号区 ± 符号列承担（对应令牌保留在主题中，仍受守卫）。
 - diff 右击菜单：复制 / 全选 / 复制全部（统一 Diff）/ 在代码标签页打开文件（`DiffTab.OpenInCodeRequested` → `OpenFileAsync`）；状态条含光标 Ln/Col（聚焦面驱动）。
 - **忽略行尾空白**：diffEditor.ignoreTrimWhitespace 设置 + 工具栏切换（DiffTab.ToggleIgnoreWhitespaceCommand），真实按 --ignore-space-at-eol 重算（IGitService/GitService 流式方法均支持，测试桩默认实现忽略该标记）。
-- **Diff 内查找**：顶部查找栏（IsFindBarOpen 切换）对统一文本搜索（忽略大小写），全部匹配高亮 + 当前行强调（DiffFindRenderer），Enter/F3 下一条、Shift+F3 上一条、Esc 关闭；并排模式下同步滚动两侧到对应旧/新行号。查找**引擎**在 `Code/DiffTextSearch.cs`（纯字符串逻辑、零 WPF 依赖、可单测）：按行模型扫描（内联统一行模型，并排分旧/新两侧）、并排双栏按（行号，旧在前）合并排序使 F3 自上而下不折返、环形步进；匹配语义复用共享的 `ITextSearchService`，上限由 `SearchLimits.MaximumFindMatches` 唯一定义（此前视图里散落 5 处硬编码 `10_000`、VM 里另有一份）。视图只负责把匹配坐标翻译成 AvalonEdit 文档偏移并渲染。
+- **Diff 内查找**：顶部查找栏（IsFindBarOpen 切换）对统一文本搜索（忽略大小写），全部匹配高亮 + 当前行强调（DiffFindRenderer），Enter/F3 下一条、Shift+F3 上一条、Esc 关闭；浮层宽度 = 编辑区 − 40（上限 460），窄分栏下输入框与按钮折行且不越出编辑区（`DiffDocumentViewLayoutTests`）；并排模式下同步滚动两侧到对应旧/新行号。查找**引擎**在 `Code/DiffTextSearch.cs`（纯字符串逻辑、零 WPF 依赖、可单测）：按行模型扫描（内联统一行模型，并排分旧/新两侧）、并排双栏按（行号，旧在前）合并排序使 F3 自上而下不折返、环形步进；匹配语义复用共享的 `ITextSearchService`，上限由 `SearchLimits.MaximumFindMatches` 唯一定义（此前视图里散落 5 处硬编码 `10_000`、VM 里另有一份）。视图只负责把匹配坐标翻译成 AvalonEdit 文档偏移并渲染。
 - 其余遵循 VS Code `diffEditor` 选项族：错误/警告概览装饰留待文件级诊断数据模型（UiLogEntry 目前无文件/行字段）。
 
 ### 16.6 快速打开前缀模式
@@ -648,3 +650,7 @@ QuickInput 统一快速打开前缀框架（对齐 quickAccess）：`@` 前缀�
 - 状态栏语言按钮 → QuickInput 语言选择器（`CodeFileTypeRegistry.All` 去重枚举），选中 `SetLanguage` 切换解析/高亮/大纲类型（状态栏 `Ln x, Col y` + 选区"已选择 N 字符 / M 行"）。
 - 命令注册（`DesktopCommandBootstrapper`，When=activeEditor 约束）：`editor.foldAll`/`unfoldAll`/`foldLevel 1..6`（Ctrl+K Ctrl+0/J/1..6，`FoldToLevel` 按嵌套深度）、`editor.toggleStickyScroll`、`workbench.action.gotoSymbol`（Ctrl+Shift+O，预置 `@`）、`workbench.action.gotoLine`、最近编辑器切换。
 - 新增设置键：`editor.stickyScroll.enabled`、`editor.minimap.renderCharacters`、`editor.minimap.width`、`editor.rulers`、`diffEditor.ignoreTrimWhitespace`、`diffEditor.useInlineViewWhenSpaceIsLimited`（后两个键已入目录，画像层实现待服务层）。
+
+### 16.8 通知层
+
+操作失败终态由 `PageViewModel.OperationFailed` 聚合为通知（容量 3、8 秒自动消失、点击关闭）。通知层挂在编辑器区内右下角（`EditorPanelHost` 的 `Grid.Row="0"`，`VerticalAlignment="Bottom"`），不覆盖标签条、标签条右端「⋯」溢出按钮与底部面板；标题栏下方的右上角位置会拦截这些控件的点击，不再使用（`Notifications_AreDockedInsideEditorAreaInsteadOfCoveringTheTabStrip`）。

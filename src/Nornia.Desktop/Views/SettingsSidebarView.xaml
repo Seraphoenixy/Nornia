@@ -6,8 +6,25 @@
     <Grid Style="{StaticResource SideBarTitleBarStyle}">
       <TextBlock Text="设置" Style="{StaticResource SideBarTitleTextStyle}" />
     </Grid>
-    <TextBox Grid.Row="1" Margin="8,4,8,8" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-             ToolTip="搜索标题、设置 ID、说明或筛选表达式" AutomationProperties.Name="搜索设置" />
+    <!-- 提示改为输入框水印:悬停 ToolTip 会弹在下方分类列表上并拦截点击。 -->
+    <Grid Grid.Row="1" Margin="8,4,8,8">
+      <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+               AutomationProperties.Name="搜索设置" />
+      <TextBlock Text="搜索设置（标题 / ID / 说明）" IsHitTestVisible="False"
+                 Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource TypeBody}"
+                 VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
+        <TextBlock.Style>
+          <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding SearchText}" Value="">
+                <Setter Property="Visibility" Value="Visible" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </TextBlock.Style>
+      </TextBlock>
+    </Grid>
     <ListBox Grid.Row="2" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}"
              Background="Transparent" BorderThickness="0" Padding="0,4"
              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
